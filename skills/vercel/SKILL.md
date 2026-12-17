@@ -155,6 +155,8 @@ console.log(await vercel(["deploy", "--prebuilt", "--archive=tgz"]));
 ```
 
 - Use `vercel pull` before `vercel build`, not `vercel env pull`. It reads `development` by default: pass `--environment=production` or `--environment=preview` to match the build.
+- **Name the same environment in all three commands.** `vercel build` defaults to `preview` whatever was pulled, so a staging release built without the flag silently gets Preview values, or none. For a custom environment: `vercel pull --yes --environment=staging`, `vercel build --environment=staging`, `vercel deploy --prebuilt --environment=staging`.
+- **Stop if `vercel pull` fails.** When the environment does not exist in the project, `pull` exits 1, but `build` and `deploy --prebuilt` with the same name still exit 0 and publish a site without its variables.
 - `vercel build --prod` makes a production build.
 - **Secrets are not available to a local build.** `vercel pull` writes `API_KEY="[SENSITIVE]"`, the build succeeds, and that literal text ends up in the output. If the build step reads a Secret, deploy from source, or put the value into the pulled file from your CI's own secret store before `vercel build`.
 - System Environment Variables are missing at build time with `--prebuilt`. If the framework needs them, deploy from source or Git.
