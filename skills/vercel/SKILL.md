@@ -1,13 +1,12 @@
 ---
 name: vercel
-description: 'Covers the Vercel CLI (npm package vercel) and the file-upload deployment endpoints of the
-  Vercel REST API: preview and production deployments, prebuilt deployments, CI authentication with VERCEL_TOKEN,
-  environment variables with Config and Secret types, deployment verification, and platform limits. Includes
-  the stdout and exit-code behaviour needed to script the CLI safely. Trigger phrases: "deploy to Vercel",
-  "vercel deploy --prod", "vercel env pull", "vercel env add", "preview deployment", "vercel deploy --prebuilt",
-  "VERCEL_TOKEN in CI", "environment variable not updating on Vercel". Use when a task deploys a project
-  to Vercel, scripts the Vercel CLI, manages Vercel environment variables, or debugs a Vercel deployment
-  that fails or reads the wrong values.'
+description: >-
+  Deploys to Vercel and operates projects with the Vercel CLI: preview, production and prebuilt deployments,
+  CI with VERCEL_TOKEN, environment variables, domains and DNS checks, runtime and request logs, rollback and
+  promotion, vercel.json (redirects, rewrites, cron jobs, clean URLs), and the file-upload deployment endpoints
+  of the REST API. Use when a task deploys a project to Vercel, scripts the Vercel CLI, writes or fixes a
+  vercel.json, adds, pulls or removes Vercel environment variables, adds, renews, moves or removes a domain, reads Vercel
+  logs, rolls back a bad release, or debugs a deployment that fails or reads the wrong values.
 license: Apache-2.0
 compatibility: node >= 22
 metadata:
@@ -17,7 +16,10 @@ metadata:
   tags: vercel, deployment, cli, environment-variables, ci-cd
   sources: https://vercel.com/docs/cli.md https://vercel.com/docs/cli/deploy.md https://vercel.com/docs/cli/env.md
     https://vercel.com/docs/deployments/overview.md https://vercel.com/docs/environment-variables.md https://vercel.com/docs/limits.md
-    https://vercel.com/docs/errors.md https://www.npmjs.com/package/vercel https://github.com/vercel/vercel
+    https://vercel.com/docs/errors.md https://vercel.com/docs/cli/logs.md
+    https://vercel.com/docs/cli/rollback.md https://vercel.com/docs/cli/promote.md https://vercel.com/docs/cli/domains.md
+    https://vercel.com/docs/instant-rollback.md https://vercel.com/docs/cron-jobs.md
+    https://vercel.com/docs/cron-jobs/manage-cron-jobs.md https://vercel.com/docs/project-configuration/vercel-json.md https://www.npmjs.com/package/vercel https://github.com/vercel/vercel
     https://github.com/vercel/vercel/releases
 ---
 
@@ -209,53 +211,87 @@ Variables with a public framework prefix such as `NEXT_PUBLIC_` are stored as Co
 
 `vercel env run` defaults to `development`, and the `--` separator is required. It cannot supply Secrets: the variable is empty in the command, with only a warning on stderr. `vercel dev` loads Development variables into memory, so it needs no prior `env pull`.
 
-## REST API Deployments
+## Logs
 
-Upload each file's bytes, then reference them by SHA-1 digest:
+This is the syntax of CLI 64.0.0 and later. `vercel logs` reads runtime logs; `vercel logs requests` reads CDN request records, which carry the HTTP status.
 
-```typescript
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+```bash
+# Runtime errors in production, as JSON Lines
+vercel logs runtime --environment production --query 'level:error' --since 50m --limit 1000 --json > errors.jsonl
+jq -r 'select(.type == "summary") | .recordsReturned' errors.jsonl    # how many
+jq -c 'select(.type == "log") | .data' errors.jsonl                    # the records
 
-const { VERCEL_TOKEN, VERCEL_TEAM_ID } = process.env;
-if (!VERCEL_TOKEN || !VERCEL_TEAM_ID) {
-  throw new Error("VERCEL_TOKEN and VERCEL_TEAM_ID are required");
-}
-
-async function post(path: string, headers: Record<string, string>, body: BodyInit): Promise<Response> {
-  const url = `https://api.vercel.com${path}?teamId=${VERCEL_TEAM_ID}`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${VERCEL_TOKEN}`, ...headers },
-    body,
-  });
-  if (!res.ok) throw new Error(`${path} returned ${res.status}: ${await res.text()}`);
-  return res;
-}
-
-// Hash the exact bytes sent, including any trailing newline
-const bytes = new Uint8Array(await readFile("index.html"));
-const sha = createHash("sha1").update(bytes).digest("hex");
-
-await post(
-  "/v2/files",
-  { "x-vercel-digest": sha, "Content-Type": "application/octet-stream" },
-  bytes,
-);
-
-await post(
-  "/v13/deployments",
-  { "Content-Type": "application/json" },
-  JSON.stringify({
-    name: "my-static-site",
-    files: [{ file: "index.html", sha, size: bytes.byteLength }],
-  }),
-);
+# Requests that answered 5xx
+vercel logs requests --environment production --query 'httpStatus >= 500' --since 50m --json
 ```
 
-For multiple files, upload each one and add one `files` entry per file, with `file` relative to the project root.
+- The defaults are the last 30 minutes and 100 records, all environments. The maximum `--limit` is 10,000.
+- **`--since` beyond the plan's log retention is an error, not a shorter result**: the command exits with code 2 and returns no records. On Hobby even `--since 1h` fails for runtime logs, while `50m` works. Save the logs before they expire, and do not let a failed log export stop a rollback.
+- **`--json` ends with a summary line**, even when nothing matched. Counting lines gives one too many; read `recordsReturned`. The fields of a record are under `.data`, not at the top level. `--non-interactive` implies `--json`.
+- If `pagination.hasMore` in the summary is true, continue with `vercel logs --next <cursor>`. Do not repeat the filters: they are kept in the cursor, and passing them is a usage error.
+- `--level`, `--status-code`, `--search`, `--source`, `--branch` and `-j` were removed; use `--query`. `--follow` no longer streams.
+- Build errors are not here: use `vercel inspect <url> --logs`.
 
-`readyState: "READY"` means only that the build is ready. A production deployment starts serving production traffic when `readySubstate` is `PROMOTED`; during a Rolling Release, `ROLLING` means it serves part of it. Listen for the `deployment.promoted` webhook instead of polling.
+## Rollback and Promotion
+
+```bash
+vercel rollback "$OLD_URL" --timeout 10m    # waits 3m by default; the rollback continues after a timeout
+vercel rollback status
+vercel promote "$FIXED_URL"                 # ends the rolled-back state
+```
+
+- **After a rollback, pushes to the production branch no longer go live.** Vercel turns off auto-assignment of production domains until you run `vercel promote`. `vercel alias set` or a new `--prod` build is not the documented way out, so tell the user what is pending.
+- A rollback restores the old build with its old environment variables and cron definitions. Changed project settings do not apply.
+- The target must have served production before. On Hobby it can only be the previous production deployment.
+- One rollback at a time: a second is rejected while a rollback or promotion is in progress.
+- `vercel promote` on a preview deployment makes a new production build, needs `--yes` in a script, and returns before that build ends. Wait with `vercel inspect <url> --wait`.
+
+## Domains
+
+```bash
+vercel domains add shop.example.com my-project                  # attach to a project
+vercel domains add shop.example.com my-project --force --confirm-name shop.example.com    # take it from another project
+vercel domains verify shop.example.com --project my-project --json > dns.json
+vercel domains remove old-example.com --confirm-name old-example.com
+```
+
+- **Moving and removing are approved by name.** Agents can't approve `domains remove` or `domains move` with `--yes`. Get a person's approval, then pass `--confirm-name <domain>`.
+- `domains remove` takes the domain off the whole team, with its aliases and certificates. `domains move <domain> <team>` is for another team, not another project.
+- `domains verify` compares DNS with the records that one project expects; without `--project` it uses the linked project. The exit code is non-zero when DNS is wrong, so under `set -e` a misconfigured domain stops the script: handle it if later steps must still run.
+- `domains add <domain> <project> --redirect <other-domain> --redirect-status-code 308` makes a domain redirect. The default is 307.
+- **`domains buy` and `domains renew` spend money.** Name the paying team with `--scope <team>`. Without `--amount` the command charges nothing, prints the price as JSON (`.data.amount`, `.data.currency`) and **exits with a non-zero code by design**, so `set -e` or `|| exit` would throw the quote away: judge it by the JSON. After a person approves, run it once with `--amount <price> --json`; it refuses if the price has changed. `--no-wait` returns the order ID as soon as the order is accepted. After a failure check the order or `vercel domains inspect <domain>` before retrying, or the team can be charged twice.
+
+## vercel.json
+
+```json
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "cleanUrls": true,
+  "redirects": [
+    { "source": "/blog/:path*", "destination": "/news/:path*" },
+    { "source": "/old", "destination": "/new", "statusCode": 301 }
+  ],
+  "rewrites": [
+    { "source": "/account", "missing": [{ "type": "cookie", "key": "auth_token" }], "destination": "/sign-in" }
+  ],
+  "functions": { "api/**/*.ts": { "maxDuration": 60 } },
+  "crons": [
+    { "path": "/api/digest", "schedule": "0 5 15 * *" },
+    { "path": "/api/digest", "schedule": "30 5 * * 2" }
+  ]
+}
+```
+
+- **With `cleanUrls: true`, leave `.html` out of every `source` and `destination`** in `rewrites`: `/sign-in`, not `/sign-in.html`.
+- A redirect is 308 by default and 307 with `"permanent": false`. For 301 or 302 use `statusCode`, and never together with `permanent`.
+- Rewrites run after the filesystem: a `source` that matches an existing file has no effect. `has` and `missing` do not work in `vercel dev`.
+- `api/*.ts` in `functions` matches one level only; `api/**/*.ts` matches all. `memory` cannot be set here with Fluid compute.
+- **Cron:** the time zone is UTC, names such as `MON` are not supported, and day of month and day of week cannot both be set. For "the 15th and every Tuesday" write two entries with the same path.
+- Cron jobs call the path with GET, on the production deployment only, and are not retried. Set `CRON_SECRET` and check `Authorization: Bearer <value>` in the handler. A redirecting path, for example because of `trailingSlash`, does not run the function.
+
+## REST API Deployments
+
+To deploy without the CLI, upload files by SHA-1 digest and create the deployment with `POST /v13/deployments`. Read `references/rest-deployments.md` before writing that code.
 
 ## Limits
 
@@ -310,10 +346,10 @@ Plan quotas (deployments per day, upload size, function duration, log retention)
 
 ## Not Covered Here
 
-- `vercel.json` project configuration, including rewrites, redirects, headers and cron syntax
 - Writing Vercel Functions, Middleware and Build Output API output
-- Other CLI commands, such as `blob`, `dns`, `certs`, `domains`, `cache`, `connect` and `billing`
-- Rollbacks, Rolling Releases configuration and deployment policies
+- `routes`, `headers` and bulk redirects in `vercel.json`
+- Other CLI commands, such as `blob`, `dns`, `certs`, `cache`, `connect` and `billing`
+- Rolling Releases configuration and deployment policies
 - Next.js framework behaviour and the Vercel Python SDK
 
 For these, rely on general knowledge and the official documentation.
