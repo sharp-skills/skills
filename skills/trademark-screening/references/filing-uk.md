@@ -1,6 +1,6 @@
 # Filing in the United Kingdom (UK IPO)
 
-All figures and rules read on the linked gov.uk and legislation.gov.uk pages on **2026-12-27**; the fee pages show the fees in force since **1 April 2026**. Open the page again on the day. The agent prepares; the applicant files and pays.
+All figures and rules read on the linked gov.uk and legislation.gov.uk pages on **2026-12-28**; the fee pages show the fees in force since **1 April 2026**. Open the page again on the day. The agent prepares; the applicant files and pays.
 
 ## 1. What a UK mark covers
 
@@ -33,13 +33,14 @@ Sources: https://www.gov.uk/how-to-register-a-trade-mark/start-your-application 
 |---|---|
 | Standard application online (form TM3), one class | **£205** |
 | Each additional class | £60 |
-| Paper application, one class | £250 (+£60 per additional class) |
+| Paper application, one class | £250 (the fees page gives no separate additional-class figure for paper; £60 is the figure stated for applications generally: confirm on form TM3) |
 | Right Start application: first payment | £125 + £30 per additional class |
 | Right Start: second payment to continue (or to challenge or discuss the report) | the same again: £125 + £30 per additional class |
 | Series application: marks 1 and 2 | included |
 | Series: each mark from the third to the sixth | £60, not refunded if the series is refused |
 | Renewal (TM11) | £245 + £60 per additional class |
-| Restore and renew a lapsed registration (TM13) | £125 |
+| Restore a lapsed registration (TM13), by post, expired more than 6 months but less than a year ago | £125 restoration fee **plus the renewal fee**; the £125 is not refunded. The TM13 form (rev. April 2026) prints the renewal part as £200 + £50 per extra class while the web pages say £245 + £60: ask the IPO which applies before paying |
+| Late renewal, in the 6 months after expiry | Renewal fee + £60 |
 | Searching, class search, tracking a mark | free |
 | Opposing someone else's application (TM7) | £125 on s.5(1)/5(2) grounds only; £250 on other grounds; fast track £125. A notice of threatened opposition (TM7A) and a defence (TM8) are free |
 | Applying to invalidate, or to revoke for non-use (TM26) | £250 |
@@ -62,7 +63,7 @@ Sources: https://www.gov.uk/how-to-register-a-trade-mark and its "after you appl
 2. **Examination report within 2 to 3 weeks.** If it raises objections, there are **2 months** to resolve them.
 3. With no objections, or once they are resolved, the application is **published in the trade marks journal for 2 months**, during which anyone may oppose.
 4. If opposed, the choices are to talk to the opponent, withdraw, or defend (with legal costs). The mark cannot be registered for the opposed classes or terms until it is settled.
-5. Unopposed, the mark is registered about **10 weeks after publication** (2 months plus 2 weeks), and a certificate is issued. From application to grant "usually takes around 3 to 4 months" when there are no issues.
+5. Unopposed, the mark is registered after the 2-month publication period and a certificate is issued (the "about 10 weeks after publication" in earlier versions was not found on the pages opened on 2026-12-28: do not quote it). From application to grant "usually takes around 3 to 4 months" when there are no issues.
 6. After registration: report changes of name, address or ownership; renew every 10 years.
 
 The UK office checks for similar earlier marks itself, but the search before filing is still the applicant's protection against an opposition.
@@ -79,4 +80,4 @@ The fee list above is the full official cost. Requests for payment from other se
 
 ## Pack checklist
 
-Owner details exactly as they should appear on the register · the mark (word as text; logo image) · series or single · classes with IPO-accepted terms · standard or Right Start · fees from `scripts/fees.py` · the dates from `scripts/deadlines.py --office uk` once the examination report and publication dates are known · whether EU cover is also needed · date every figure was re-checked.
+Owner details exactly as they should appear on the register · the mark (word as text; logo image) · series or single · classes with IPO-accepted terms · standard or Right Start · fees from `scripts/fees.py` · the dates from `scripts/deadlines.py --office uk --event published=YYYY-MM-DD` once the examination report and publication dates are known · whether EU cover is also needed · date every figure was re-checked.

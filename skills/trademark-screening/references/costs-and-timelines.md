@@ -1,6 +1,6 @@
 # What it costs and how long it takes: UK and US side by side
 
-Official fees only, read on the offices' pages on **2026-12-27** (UK fees in force since 1 April 2026; US fees since 18 January 2025). In an answer cite the office's page and the date, not this file: UK https://www.gov.uk/government/publications/trade-mark-forms-and-fees/trade-mark-forms-and-fees · US https://www.uspto.gov/trademarks/trademark-fee-information · EU https://www.euipo.europa.eu/en/trade-marks/before-applying/fees-payments. Sources and the detail behind each row are in `filing-uk.md` and `filing-us.md`. Re-run `scripts/fees.py` and re-check the office page before quoting these to anyone: say the date you checked.
+Official fees only, UK and US read on the offices' pages on **2026-12-28**; **EU read 2026-12-27 and not re-read on 2026-12-28 (the EUIPO pages refused automated access): open the EU page yourself before quoting an EU figure** (UK fees in force since 1 April 2026; US fees since 18 January 2025). In an answer cite the office's page and the date, not this file: UK https://www.gov.uk/government/publications/trade-mark-forms-and-fees/trade-mark-forms-and-fees · US https://www.uspto.gov/trademarks/trademark-fee-information · EU https://www.euipo.europa.eu/en/trade-marks/before-applying/fees-payments. Sources and the detail behind each row are in `filing-uk.md` and `filing-us.md`. Re-run `scripts/fees.py` and re-check the office page before quoting these to anyone: say the date you checked.
 
 ## Professional fees: an estimate found on the day, never from memory
 
@@ -35,7 +35,7 @@ Ways the UK figure grows: +£60 for each series mark from the third to the sixth
 | First response from the office | Examination report in 2-3 weeks | Examination "may take a number of months" (no figure given) |
 | Time to answer an objection | 2 months | 3 months from the office action, one paid 3-month extension |
 | Publication for opposition | 2 months | 30 days (others can ask to extend) |
-| Registration if nothing goes wrong | About 10 weeks after publication; "around 3 to 4 months" from application | In use: the next notice comes three to four months after the publication notice. Intent to use: notice of allowance about 8 weeks after publication, then up to 6 months (extendable to 36) to show use, then about 2 months to register |
+| Registration if nothing goes wrong | After the 2-month publication period; "around 3 to 4 months" from application | In use: the next notice comes three to four months after the publication notice. Intent to use: notice of allowance about 8 weeks after publication, then up to 6 months (extendable to 36) to show use, then about 2 months to register |
 | Proof of use at filing | Not asked | Specimen required for a use-based application; mock-ups refused |
 | First upkeep | Renewal at 10 years: £245 + £60 per extra class | Declaration of use between years 5 and 6: $325 per class |
 | Next upkeep | Every 10 years | Declaration and renewal between years 9 and 10: $650 per class, then every 10 years |
@@ -55,4 +55,4 @@ The word in plain (standard) characters gives the widest cover, because it is no
 
 ## Order of filing when several countries matter
 
-A first application starts a six-month priority period: a later application elsewhere within that time can claim the first filing date (USPTO basis page for the US; EUIPO availability page for the EU). A common plan is therefore: file at home first, use the six months to see how the search and the launch go, then file abroad or through Madrid within the period. `scripts/deadlines.py --event first_filing_abroad=<date>` gives the last day. If use in the US is some way off, the intent-to-use basis holds the date without a specimen.
+A first application starts a six-month priority period: a later application elsewhere within that time can claim the first filing date (USPTO basis page for the US; EUIPO availability page for the EU). A common plan is therefore: file at home first, use the six months to see how the search and the launch go, then file abroad or through Madrid within the period. `scripts/deadlines.py --office us --event first_filing_abroad=YYYY-MM-DD` gives the last day (`--office eu` for the EU). If use in the US is some way off, the intent-to-use basis holds the date without a specimen.

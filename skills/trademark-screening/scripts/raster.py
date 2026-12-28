@@ -27,6 +27,8 @@ def mask_of(src, size):
         w, h, px = pngio.read(png)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    if not px:
+        raise pngio.PngError("%s rendered to an empty picture" % src)
     alphas = px[3::4]
     transparent = min(alphas) < 250
     bg = px[0:3]

@@ -8,7 +8,8 @@ import struct
 import zlib
 
 SIG = b"\x89PNG\r\n\x1a\n"
-MAX_PIXELS = 40_000_000
+MAX_PIXELS = 4096 * 4096      # 64 MB of RGBA at most
+MAX_FILE = 20 * 1024 * 1024
 
 
 class PngError(Exception):
@@ -17,6 +18,50 @@ class PngError(Exception):
 
 def read(path):
     """Return (width, height, bytearray of RGBA)."""
+    try:
+        return _read(path)
+    except (struct.error, IndexError, zlib.error, OSError) as exc:
+        raise PngError("%s: damaged or unreadable PNG (%s)" % (path, exc))
+
+
+def probe(path):
+    """Refuse a PNG that is not what its header says, whatever will draw it later (a browser
+    included): wrong signature, a size beyond the limit, or more pixel data than the size needs."""
+    try:
+        import os
+        if os.path.getsize(path) > MAX_FILE:
+            raise PngError("%s: larger than 20 MB" % path)
+        with open(path, "rb") as fh:
+            data = fh.read()
+        if data[:8] != SIG or data[12:16] != b"IHDR" or len(data) < 33:
+            raise PngError("%s is not a PNG file" % path)
+        w, h, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB", data[16:29])
+        chans = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(ctype)
+        if chans is None or depth not in (1, 2, 4, 8, 16):
+            raise PngError("%s: not a valid PNG header" % path)
+        if w < 1 or h < 1 or w * h > MAX_PIXELS:
+            raise PngError("%s: image size %dx%d is outside what is read here (up to 4096x4096 pixels)" % (path, w, h))
+        need = h * ((w * chans * depth + 7) // 8 + 1)
+        if interlace:
+            need += 8 * h + 64          # seven passes, each row with its own filter byte
+        pos, idat = 8, []
+        while pos + 8 <= len(data):
+            length, kind = struct.unpack(">I4s", data[pos:pos + 8])
+            if kind == b"IDAT":
+                idat.append(data[pos + 8:pos + 8 + length])
+            pos += 12 + length
+        z = zlib.decompressobj()
+        raw = z.decompress(b"".join(idat), need)
+        if z.unconsumed_tail or (not interlace and len(raw) < need):
+            raise PngError("%s: pixel data does not match the %dx%d size in its header; refused" % (path, w, h))
+    except (struct.error, zlib.error, OSError) as exc:
+        raise PngError("%s: damaged or unreadable PNG (%s)" % (path, exc))
+
+
+def _read(path):
+    import os
+    if os.path.getsize(path) > MAX_FILE:
+        raise PngError("%s: larger than 20 MB" % path)
     with open(path, "rb") as fh:
         data = fh.read()
     if data[:8] != SIG:
@@ -41,13 +86,19 @@ def read(path):
     w, h, depth, ctype, _, _, interlace = hdr
     if depth != 8 or interlace:
         raise PngError("%s: only 8-bit non-interlaced PNG is supported" % path)
-    if w * h > MAX_PIXELS:
-        raise PngError("%s: image too large (%dx%d)" % (path, w, h))
+    if w < 1 or h < 1 or w * h > MAX_PIXELS:
+        raise PngError("%s: image size %dx%d is outside what is read here (up to 4096x4096 pixels)" % (path, w, h))
     bpp = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(ctype)
     if bpp is None:
         raise PngError("%s: unsupported colour type %d" % (path, ctype))
-    raw = zlib.decompress(b"".join(idat))
     stride = w * bpp
+    # The header only promises a size; the stream may hold far more. Decompress at most the
+    # bytes that size needs and treat anything left over as a refusal, not as data.
+    need = h * (stride + 1)
+    z = zlib.decompressobj()
+    raw = z.decompress(b"".join(idat), need)
+    if z.unconsumed_tail or len(raw) < need:
+        raise PngError("%s: pixel data does not match the %dx%d size in its header; refused" % (path, w, h))
     out = bytearray(w * h * 4)
     prev = bytearray(stride)
     p = 0
@@ -94,6 +145,8 @@ def read(path):
                 raise PngError("%s: palette missing" % path)
             for x in range(w):
                 i = row[x]
+                if (i + 1) * 3 > len(plte):
+                    raise PngError("%s: pixel refers to a colour missing from the palette" % path)
                 a = trns[i] if trns and i < len(trns) else 255
                 out[o + x * 4:o + x * 4 + 4] = plte[i * 3:i * 3 + 3] + bytes((a,))
         prev = row
@@ -110,9 +163,9 @@ def write(path, w, h, rgba):
     for y in range(h):
         raw.append(0)
         raw += rgba[y * stride:(y + 1) * stride]
-    with open(path, "wb") as fh:
-        fh.write(SIG + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) +
-                 chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
+    import safeio
+    safeio.write_bytes(path, SIG + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) +
+                       chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
 
 
 def crop(w, h, rgba, x0, y0, x1, y1):

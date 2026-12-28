@@ -9,8 +9,10 @@ Every address here was opened on 2026-12-28 with a name that exists there and on
 not, and kept only if the two answers differ (references/search.md has the table). Sites that
 refuse automated access are listed for the person to open and are never worked around.
 """
+import os
 import re
 import sys
+import unicodedata
 from urllib.parse import quote
 
 sys.dont_write_bytecode = True
@@ -106,12 +108,52 @@ PERSON = {  # refused, or unreadable by a page fetch, when tried 2026-12-28: see
                 ("Instagram", "https://www.instagram.com/{j}/")],
 }
 NO_TOOLS = "no tools"   # ledger line for a session with neither web search nor page fetch
+# Places whose address IS the name (a host or a path): they take Latin letters, digits and hyphens only.
+HOSTED = ("npm", "pypi", "gumroad", "shopify", "itch")
+WORD = r"[^\W_]+"       # letters and digits of any alphabet
+FOLD = {"\u00df": "ss", "\u00f8": "o", "\u00e6": "ae", "\u0153": "oe", "\u0142": "l", "\u0111": "d", "\u0131": "i"}
+MAX_NAME = 80
+
+
+def clean_name(name):
+    """The name as one line of text, or ValueError saying what is wrong with it."""
+    name = re.sub(r"\s+", " ", unicodedata.normalize("NFC", name)).strip().replace('"', "")
+    if any(unicodedata.category(ch)[0] == "C" for ch in name) or "|" in name:
+        raise ValueError("the name holds a control character or '|': give it as plain text")
+    if len(name) > MAX_NAME:
+        raise ValueError("the name is longer than %d characters" % MAX_NAME)
+    if not re.search(WORD, name):
+        raise ValueError("name has no letters or digits")
+    return name
+
 
 def name_forms(name):
-    """(split words, joined). 'BrightHarbour' and 'Bright Harbour' both give ['bright','harbour']."""
-    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name.strip())
-    words = re.findall(r"[a-z0-9]+", spaced.lower())
+    """(split words, joined), in the name's own letters, lowercased.
+    'BrightHarbour' and 'Bright Harbour' both give ['bright','harbour']; 'Caf\u00e9 Luna' keeps its \u00e9."""
+    spaced = re.sub(r"(?<=[^\W_A-Z])(?=[A-Z])", " ", name.strip())
+    words = re.findall(WORD, spaced.lower())
     return words, "".join(words)
+
+
+def latin(words):
+    """The words in plain a-z0-9 (accents folded), or None if the name is not in the Latin alphabet."""
+    out = []
+    for w in words:
+        w = "".join(FOLD.get(ch, ch) for ch in w)
+        w = "".join(ch for ch in unicodedata.normalize("NFKD", w) if not unicodedata.combining(ch))
+        if not re.fullmatch(r"[a-z0-9]+", w):
+            return None
+        out.append(w)
+    return out
+
+
+def idn(label):
+    """A domain label in the form the registries store (xn--...), or None if it cannot be one."""
+    try:
+        out = label.encode("idna").decode("ascii")
+    except (UnicodeError, ValueError):
+        return None
+    return out if re.fullmatch(r"[a-z0-9-]{1,63}", out) else None
 
 
 def cap(text):
@@ -125,7 +167,7 @@ def shown_forms(name):
     far more often than a lowercased one or one with extra words."""
     typed = re.sub(r"\s+", " ", name.strip())
     shown = cap(typed)
-    parts = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", shown).split()
+    parts = re.sub(r"(?<=[^\W_A-Z])(?=[A-Z])", " ", shown).split()
     if len(parts) < 2:
         return shown, None
     if " " in shown or "-" in shown:
@@ -143,14 +185,36 @@ def guess_kind(what):
     return best
 
 
-def plan(name, kind=None, what="", countries=()):
+def stores_for(countries, stores=None):
+    """(country codes for the app and podcast stores, codes for the map search, note or None).
+    A store address always carries a real code: with no country, or only the EU or 'intl', a default is
+    used and said, never a placeholder."""
+    own = [{"uk": "gb", "us": "us"}[c] for c in countries if c in ("uk", "us")]
+    if stores:
+        return list(stores), list(stores), None
+    ccs, note = list(own), None
+    if "eu" in countries:
+        ccs += ["de", "fr"]
+        note = ("the EU has no single store: the German and French ones are used. "
+                "Pass --store with the two-letter codes of the person's own markets (e.g. --store es it)")
+    if not ccs:
+        ccs = ["us"]
+        note = ("no country store was named: the US one is used. "
+                "Pass --store with the two-letter codes of the person's markets (e.g. --store ca au)")
+    return ccs, own or [None], note
+
+
+def plan(name, kind=None, what="", countries=(), stores=None):
     """Ordered list of rows: dict(place, address, none, outcome, seen). outcome '?' = to be filled."""
     words, joined = name_forms(name)
     multi = len(words) > 1
-    split, hyphen = " ".join(words), "-".join(words)
-    typed = split if re.search(r"[a-z0-9][\s_-]+[a-z0-9]", name.strip().lower()) else joined
+    lat = latin(words)                      # None for a name with no Latin spelling
+    plain = lat == words
+    split = " ".join(words)
+    typed_split = bool(re.search(r"[^\W_][\s_-]+[^\W_]", name.strip().lower()))
+    typed = split if typed_split else joined
     kind = kind or guess_kind(what) or "general"
-    ccs = [{"uk": "gb", "us": "us"}.get(c) for c in countries if c in ("uk", "us")] or [None]
+    ccs, osm_ccs, _ = stores_for(countries, stores)
     q = lambda s: quote(s, safe="")
     rows = []
 
@@ -158,16 +222,36 @@ def plan(name, kind=None, what="", countries=()):
         if all((r["place"], r["address"]) != (place, address) for r in rows):
             rows.append({"place": place, "address": address, "none": none, "outcome": outcome, "seen": seen})
 
-    def fill(key, cc=None, form=None):
+    def fill(key, cc=None, form=None, host=None, tag=""):
         label, url, none = P[key]
         if form:
             label += ", other spelling"
-        f = {"j": joined, "s": q(form or typed).replace("%20", "+"), "h": hyphen if typed == split else joined,
-             "b": joined + ("+OR+%22" + "+".join(words) + "%22" if multi else ""),
-             "r": joined + ("+OR+" + hyphen if multi else ""),
-             "cc": cc or "<country code>", "CC": (cc or "<country code>").upper(),
+        j = host or q(joined)
+        h = host or ("-".join(q(w) for w in words) if typed_split else q(joined))
+        f = {"j": j, "s": q(form or typed).replace("%20", "+"), "h": h,
+             "b": q(joined) + ("+OR+%22" + "+".join(q(w) for w in words) + "%22" if multi else ""),
+             "r": q(joined) + ("+OR+" + "-".join(q(w) for w in words) if multi else ""),
+             "cc": cc or "", "CC": (cc or "").upper(),
              "CCL": (cc or "").upper(), "osmcc": "&countrycodes=" + cc if cc else ""}
-        add(re.sub(r"\s+", " ", label.format(**f)).strip(), url.format(**f), none)
+        add(re.sub(r"\s+", " ", label.format(**f)).strip() + tag, url.format(**f), none)
+
+    def hosted(key):
+        """A place whose address is the name itself: Latin letters only, so use the Latin spelling."""
+        if lat is None:
+            return False
+        fill(key, host=("-".join(lat) if typed_split and key in ("npm", "pypi") else "".join(lat)),
+             tag="" if plain else ", written without accents")
+        return True
+
+    def domain(key):
+        if lat is not None:
+            fill(key, host="".join(lat), tag="" if plain else ", written without accents")
+        if not plain:
+            own = idn(joined)
+            if own:
+                fill(key, host=own, tag=", in the name's own letters (%s)" % joined)
+            elif lat is None:
+                add(P[key][0], "-", "", "not checked", "the name cannot be written as a domain label")
 
     shown, alt = shown_forms(name)
     wnone = "no result bearing the exact name (say how many results were read)"
@@ -175,14 +259,25 @@ def plan(name, kind=None, what="", countries=()):
     add("web search, the same query a second time (results differ between calls)", '"%s"' % shown, wnone)
     if alt:
         add("web search, other spelling", '"%s"' % alt, wnone)
+    if lat is not None and not plain:       # Caf\u00e9 -> also Cafe: many sites and people drop the accent
+        bare = "".join(c for c in unicodedata.normalize("NFKD", "".join(FOLD.get(c, c) for c in shown))
+                       if not unicodedata.combining(c))
+        add("web search, written without accents", '"%s"' % bare, wnone)
     add("web search, name + what it is", '"%s" %s' % (shown, what.strip() or "<what it is>"), wnone)
     keys = list(CORE[kind])
     toks = set(re.findall(r"[a-z-]+", (what or "").lower()))
     extra = [k for trig, k in EXTRA.get(kind, []) if toks & set(trig.split())][:2]
+    left_out = []
     for key in keys + extra:
-        if key in ("apple", "play", "podcast", "music", "osm", "steam"):
+        if key in ("apple", "play", "podcast", "music", "steam"):
             for cc in ccs:
-                fill(key, cc if key != "steam" else (cc or "us"))
+                fill(key, cc)
+        elif key == "osm":
+            for cc in osm_ccs:
+                fill(key, cc)
+        elif key in HOSTED:
+            if not hosted(key):
+                left_out.append(P[key][0])
         else:
             fill(key)
     if "uk" in countries:
@@ -193,13 +288,18 @@ def plan(name, kind=None, what="", countries=()):
     if any(c in ("eu", "intl") for c in countries):
         add("national company registers", "the company register of each country named", "",
             "not checked", "no single register; none was searched")
-    fill("rdap_com")
+    domain("rdap_com")
     if "uk" in countries:
-        fill("rdap_uk")
-    fill("site")
-    amz = "co.uk" if "uk" in countries else "com"
+        domain("rdap_uk")
+    site = "".join(lat) if lat is not None else idn(joined)
+    if site:
+        fill("site", host=site, tag="" if plain else (", written without accents" if lat is not None else ""))
+    if left_out:
+        add("places whose addresses take Latin letters only (%s)" % ", ".join(left_out), "-", "", "not checked",
+            "the name has no Latin spelling here: give the Latin spelling the person uses and run the plan for it too")
+    handle = "".join(lat) if lat is not None else q(joined)
     for label, url in PERSON[kind]:
-        add(label, url.format(j=joined, s=q(typed).replace("%20", "+"), amz=amz), "", "not checked", REFUSES)
+        add(label, url.format(j=handle, s=q(typed).replace("%20", "+")), "", "not checked", REFUSES)
     return kind, rows
 
 
@@ -219,6 +319,8 @@ def ledger_text(name, kind, rows):
            "#                 and the link you will cite in the report.",
            "#   none        = the answer was read and nothing in it bears the exact name.",
            "#   not checked = the site refused, the fetch failed twice, or a person or hook denied it. Last field: why.",
+           "#                 A refusal is a legitimate outcome when it is real. Start the reason with what happened:",
+           "#                 'the person declined: ...', 'denied by permission: ...', 'site refused: 403'.",
            "# A page bearing the exact name in ANY search result, also on a site not listed here, gets its own line:",
            "#   found | where | link | name, who",
            "# Only if this session has neither a web-search nor a page-fetch tool, add the line:",
@@ -271,9 +373,45 @@ def read_ledger(path):
     return planned, rows
 
 
+TRACKING = re.compile(r"^(utm_\w+|uo|ref|hl|gl|mt|l|cc|country|lang|locale|source|fbclid|gclid)$")
+# Reasons that make "not checked" a legitimate final outcome rather than work left undone.
+DENIED_RE = re.compile(
+    r"\b(person|user|owner|client|customer)\b.{0,25}\b(declined|refused|said no|asked (me |us )?not|did not (allow|agree|consent)|"
+    r"does not want|do not want|forbade|forbids)\b|\b(called|said|marked|told|labelled|labeled)\b.{0,40}\bconfidential\b|"
+    r"\b(hook|permission|policy)\b.{0,40}\b(denied|blocked|refused|forbids?|disallow\w*|declined)\b|"
+    r"\b(denied|blocked|refused|forbidden|declined)\b.{0,30}\b(hook|permission|policy|person|user)\b|"
+    r"\bno web[- ]search tool\b|\bweb[- ]search tool\b.{0,20}\b(not available|unavailable|missing|disabled)\b", re.I)
+SITE_REFUSED_RE = re.compile(
+    r"for the person to open|\b(401|403|429|451)\b|robots|captcha|robot check|log[- ]?in\b|sign[- ]?in\b|"
+    r"refus\w+ automated|site refus|access denied|consent (page|wall)|paywall|bot (check|protection)", re.I)
+MAX_LEDGER = 2 * 1024 * 1024
+MAX_REPORT = 5 * 1024 * 1024
+
+
+def _is_search(address):
+    """True for an address that is a search or a query, not the page of one thing."""
+    a = address.lower()
+    return (not a.startswith("http")) or "?" in a or "/search" in a
+
+
+def finding_links(r):
+    """Links that identify the finding itself: those written in the last field, or the address when the
+    address is the found page (a package, a shop, a domain). A search address is never the finding."""
+    urls = URL_RE.findall(r["seen"])
+    if not _is_search(r["address"]):
+        urls += URL_RE.findall(r["address"])
+    return urls
+
+
 def _found_in(r, low):
-    urls = URL_RE.findall(r["address"] + " " + r["seen"])
-    keys = [_norm(u) for u in urls] + [_norm(u).split("?")[0] for u in urls]
+    keys = []
+    for u in finding_links(r):
+        n = _norm(u)
+        keys.append(n)
+        if "?" in n:
+            path, query = n.split("?", 1)
+            if "/" in path and all(TRACKING.match(p.split("=")[0]) for p in query.split("&") if p):
+                keys.append(path)           # the same page without its tracking tail
     m = re.search(r"/domain/([a-z0-9.-]+)$", r["address"].lower())
     if m:
         keys.append(m.group(1))                     # a domain may be cited by its name alone
@@ -283,10 +421,12 @@ def _found_in(r, low):
 def verify(ledger_path, report_path=None):
     """Returns (problems, tally_line). Each problem says what to do now."""
     try:
+        if os.path.getsize(ledger_path) > MAX_LEDGER:
+            return ["%s is too large to be a ledger" % ledger_path], ""
         planned, rows = read_ledger(ledger_path)
-    except (OSError, UnicodeDecodeError) as e:
-        return ["cannot read the ledger %s (%s)" % (ledger_path, e)], ""
-    if not planned or not rows:
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        return ["cannot read the ledger %s (%s)" % (ledger_path, str(e)[:120])], ""
+    if not planned or not rows or planned > 500:
         return ["%s is not a ledger written by variants.py --ledger" % ledger_path], ""
     no_tools = any(r["outcome"] == NO_TOOLS for r in rows)
     rows = [r for r in rows if r["outcome"] != NO_TOOLS]
@@ -302,8 +442,11 @@ def verify(ledger_path, report_path=None):
             blank.append(r)
         elif r["outcome"] == "found":
             found.append(r)
-            if not URL_RE.search(r["address"] + " " + r["seen"]):
-                problems.append("%s is 'found' but has no link. Add the page's https:// link in the last field." % where)
+            if not finding_links(r):
+                problems.append("%s is 'found' but the last field has no link to the found page itself%s. Add the "
+                                "page's own https:// link (its store, profile or company page) in the last field."
+                                % (where, " (the address in the third field is the search, not the finding)"
+                                   if r["address"].startswith("http") else ""))
             elif not r["seen"]:
                 problems.append("%s is 'found' but the last field is empty. Write the name as shown and who it is." % where)
         elif r["outcome"] == "not checked":
@@ -319,22 +462,32 @@ def verify(ledger_path, report_path=None):
                         "browser tool for the addresses, never curl), then write found, none or not checked + why:\n%s"
                         % (len(blank), "\n".join("      %s  %s" % (r["place"], r["address"]) for r in blank)))
     if not no_tools:
-        web_undone = [r for r in rows if is_web(r) and r["outcome"] == "not checked"]
+        web_undone = [r for r in rows if is_web(r) and r["outcome"] == "not checked" and not DENIED_RE.search(r["seen"])]
         if web_undone:
             problems.append("the web searches were not run, so nothing was looked for. Looking the name up is what the "
                             "person asked for: no further consent is needed. Run now with the web-search tool:\n%s\n"
+                            "      A real refusal is a legitimate outcome and passes: if the person said no or called the "
+                            "name confidential, or a hook or permission denied the search, or there is no web-search "
+                            "tool, write exactly that as the reason ('the person declined: <their words>', 'denied by "
+                            "permission: <the message>', 'no web-search tool in this session'). Never write it if it "
+                            "did not happen.\n"
                             "      (only if this session has no web-search and no page-fetch tool at all, add the "
                             "ledger line: %s | - | - | this session has no web search and no page fetch)"
                             % ("\n".join("      " + r["address"] for r in web_undone), NO_TOOLS))
         todo = [r for r in rows if not is_web(r) and r["address"].startswith("http")
                 and not r["seen"].startswith("for the person to open")]
-        skipped = [r for r in todo if r["outcome"] == "not checked"]
+        skipped = [r for r in todo if r["outcome"] == "not checked"
+                   and not DENIED_RE.search(r["seen"]) and not SITE_REFUSED_RE.search(r["seen"])]
         if todo and len(skipped) * 2 > len(todo):
-            problems.append("%d of %d addresses are 'not checked': too few were read to say anything. A failed shell "
-                            "download is not a refusal: open these now with the page-fetch or browser tool:\n%s"
+            problems.append("%d of %d addresses are 'not checked' without a refusal: too few were read to say anything. "
+                            "A failed shell download is not a refusal: open these now with the page-fetch or browser "
+                            "tool (a site's refusal, or the person's or a hook's, passes when the reason says so):\n%s"
                             % (len(skipped), len(todo), "\n".join("      " + r["address"] for r in skipped)))
     tally = ("Exact name: found at %d place%s \u00b7 none in the results read at %d \u00b7 not checked %d"
              % (len(found), "" if len(found) == 1 else "s", len(none), len(nc)))
+    if any(is_web(r) and r["outcome"] == "not checked" for r in rows) and not no_tools and \
+            not any(is_web(r) and r["outcome"] in ("found", "none") for r in rows):
+        tally += "  (no web search was run: say so in the first line of the report, with the reason)"
     if no_tools:
         tally += "  (no search tool in this session: title the report 'analysis only', nothing was searched)"
     block = "\n".join(nc_line(r) for r in nc)
@@ -343,18 +496,20 @@ def verify(ledger_path, report_path=None):
             tally += "\nReady lines for the report's 'Not checked' section (paste them as they are):\n" + block
         return problems, tally
     try:
+        if os.path.getsize(report_path) > MAX_REPORT:
+            raise OSError("larger than 5 MB")
         with open(report_path, encoding="utf-8") as fh:
             report = fh.read()
     except (OSError, UnicodeDecodeError) as e:
         return problems + ["cannot read the report %s (%s): save the draft answer to a file first" % (report_path, e)], tally
     low = re.sub(r"https?://(www\.)?", "", report.lower())
-    missing = [r for r in found if URL_RE.search(r["address"] + " " + r["seen"]) and not _found_in(r, low)]
+    missing = [r for r in found if finding_links(r) and not _found_in(r, low)]
     if missing:
         problems.append("%d namesake(s) in the ledger are not in the report. Add each with its link (one row in the "
                         "'What was found' table, even for another line of business: risk Low; a registered domain "
                         "goes under Domains), and make the summary line agree:\n%s"
                         % (len(missing), "\n".join("      %s: %s  %s" % (r["place"], r["seen"][:90],
-                           URL_RE.findall(r["address"] + " " + r["seen"])[-1]) for r in missing)))
+                           finding_links(r)[0]) for r in missing)))
     nc_missing = []
     for r in nc:
         u = URL_RE.search(r["address"])

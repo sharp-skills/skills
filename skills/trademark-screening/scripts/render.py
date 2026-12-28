@@ -9,6 +9,9 @@ The built-in one draws solid-colour shapes only and refuses gradients, filters,
 masks, text and CSS rather than draw them wrongly. Nothing is installed or
 fetched. If nothing can draw the file the script exits 3, so the caller can
 report "not rendered" instead of guessing what the mark looks like.
+The canvas is always square, 1 to 4096 pixels a side, with the picture contained
+and centred. There is no circle crop, padding or free height: nothing here needs
+them, and each was a way to get a wrong or an oversized picture.
 (macOS sips and Quick Look were tested and are not used: sips shifts gradient
 colours, Quick Look drops transparency.)
 
@@ -18,7 +21,7 @@ external files are not loaded. The browser gets its own temporary profile and
 only the process started here is ever stopped.
 
   render.py logo.svg --size 512 --out work/logo-512.png
-  render.py logo.svg --size 64 --bg '#111111' --pad 0.1 --out work/dark-64.png
+  render.py logo.svg --size 64 --bg '#111111' --out work/dark-64.png
   render.py --which          # print the renderer that would be used
 """
 import argparse
@@ -33,6 +36,7 @@ import tempfile
 sys.dont_write_bytecode = True
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import safeio  # noqa: E402
 import svgsafe  # noqa: E402
 
 BROWSERS = [
@@ -122,7 +126,7 @@ def _browser_shot(browser, html, out_png, width, height):
             raise svgsafe.SvgError("browser could not be started (%s)" % exc)
         if not os.path.isfile(shot):
             raise svgsafe.SvgError("browser produced no image (exit %s): %s" % (code, err[-300:]))
-        shutil.move(shot, out_png)
+        shutil.copyfile(shot, out_png)      # out_png is a file in a private temp folder (see render_image)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -148,39 +152,59 @@ def data_uri(path):
     return "data:%s;base64,%s" % (mime, base64.b64encode(raw).decode("ascii"))
 
 
-def render_image(src, out_png, width, height=None, bg=None, pad=0.0, circle=False):
-    """Render an image file, contained and centred, onto a width x height canvas.
+def render_image(src, out_png, width, bg=None):
+    """Render an image file, contained and centred, onto a square width x width canvas.
 
     Tries each available renderer in turn; one that is present but fails (a browser that
     cannot start in a sandbox, for instance) is skipped for the rest of the run.
+    Every renderer draws into a private temp folder; the finished picture is then put
+    at out_png without following a link there and never onto the input.
     Returns the kind that produced the picture.
     """
-    height = height or width
+    if not isinstance(width, int) or not 1 <= width <= svgsafe.MAX_CANVAS:
+        raise svgsafe.SvgError("canvas size must be 1-%d pixels" % svgsafe.MAX_CANVAS)
     if bg is not None and svgsafe.parse_colour(bg) is None:
-        raise svgsafe.SvgError("background colour %r not understood" % bg)
+        raise svgsafe.SvgError("background colour %r not understood (one solid colour, no transparency)" % bg)
     if not os.path.isfile(src):
         raise svgsafe.SvgError("%s: file not found" % src)
     if src.lower().endswith(".svg"):
         svgsafe.parse(src)      # a bad input is the input's fault, not a renderer's: refuse it here
-    tried = []
-    for kind, path in find_renderers():
-        if kind in BROKEN:
-            tried.append("%s (failed earlier: %s)" % (kind, BROKEN[kind]))
-            continue
+    elif src.lower().endswith(".png"):
+        import pngio
         try:
-            _render_with(kind, path, src, out_png, width, height, bg, pad, circle)
-            if kind != LAST["kind"]:
-                LAST["kind"] = kind
-                sys.stderr.write("renderer: %s%s\n" % (kind, "" if not tried else " (after: %s)" % "; ".join(tried)))
-            return kind
-        except _Unsuitable as exc:
-            tried.append("%s (%s)" % (kind, exc))
-        except svgsafe.SvgError as exc:
-            if kind == "builtin":
-                tried.append("builtin (%s)" % exc)
-            else:
-                BROKEN[kind] = str(exc)[:160]
-                tried.append("%s (%s)" % (kind, BROKEN[kind]))
+            pngio.probe(src)
+        except pngio.PngError as exc:
+            raise svgsafe.SvgError(str(exc))
+    try:
+        safeio.check_target(out_png, [src], force=True)
+    except safeio.WriteRefused as exc:
+        raise svgsafe.SvgError(str(exc))
+    tried = []
+    work = safeio.scratch_dir("logo-out-")
+    try:
+        shot = os.path.join(work, "out.png")
+        for kind, path in find_renderers():
+            if kind in BROKEN:
+                tried.append("%s (failed earlier: %s)" % (kind, BROKEN[kind]))
+                continue
+            try:
+                _render_with(kind, path, src, shot, width, bg)
+                with open(shot, "rb") as fh:
+                    svgsafe.write_out(out_png, fh.read(), [src])
+                if kind != LAST["kind"]:
+                    LAST["kind"] = kind
+                    sys.stderr.write("renderer: %s%s\n" % (kind, "" if not tried else " (after: %s)" % "; ".join(tried)))
+                return kind
+            except _Unsuitable as exc:
+                tried.append("%s (%s)" % (kind, exc))
+            except svgsafe.SvgError as exc:
+                if kind == "builtin":
+                    tried.append("builtin (%s)" % exc)
+                else:
+                    BROKEN[kind] = str(exc)[:160]
+                    tried.append("%s (%s)" % (kind, BROKEN[kind]))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     raise svgsafe.SvgError(NO_RENDERER % ("; ".join(tried) or "nothing available"))
 
 
@@ -188,26 +212,23 @@ class _Unsuitable(svgsafe.SvgError):
     """This renderer cannot do this particular job; it is not broken."""
 
 
-def _render_with(kind, path, src, out_png, width, height, bg, pad, circle):
+def _render_with(kind, path, src, out_png, width, bg):
+    height = width
     if kind == "builtin":
         import svgraster
-        svgraster.render(src, out_png, width, height, bg, pad, circle)
+        svgraster.render(src, out_png, width, bg)
         return
     if kind == "browser":
-        inner_w, inner_h = width * (1 - 2 * pad), height * (1 - 2 * pad)
         css_bg = svgsafe.to_hex(svgsafe.parse_colour(bg)) if bg else "transparent"
         html = ("<!doctype html><meta charset=utf-8>%s<style>html,body{margin:0;background:transparent}"
                 "div{width:%dpx;height:%dpx;background:%s;display:flex;align-items:center;"
-                "justify-content:center;%s}img{width:%.2fpx;height:%.2fpx;object-fit:contain}"
+                "justify-content:center}img{width:%dpx;height:%dpx;object-fit:contain}"
                 "</style><div><img src=\"%s\"></div>"
-                % (CSP, width, height, css_bg, "border-radius:50%;" if circle else "",
-                   inner_w, inner_h, data_uri(src)))
+                % (CSP, width, height, css_bg, width, height, data_uri(src)))
         _browser_shot(path, html, out_png, width, height)
         return
     if not src.lower().endswith(".svg"):
         raise _Unsuitable("reads SVG only")
-    if pad or circle or height != width:
-        raise _Unsuitable("no padding, circle crop or non-square canvas")
     _refuse_external(src)
     if kind == "rsvg-convert":
         cmd = [path, "-w", str(width), "-h", str(height), "-a", "-o", out_png]
@@ -238,31 +259,12 @@ def _refuse_external(src):
                 raise svgsafe.SvgError("%s references %r; refused. Run svg_lint.py." % (src, v[:60]))
 
 
-def render_html(html, out_png, width, height):
-    """Screenshot a page built by these scripts. Needs a working browser."""
-    for kind, path in find_renderers():
-        if kind != "browser":
-            continue
-        if kind in BROKEN:
-            raise svgsafe.SvgError("the browser failed earlier in this run: %s" % BROKEN[kind])
-        try:
-            _browser_shot(path, html, out_png, width, height)
-            return
-        except svgsafe.SvgError as exc:
-            BROKEN[kind] = str(exc)[:160]
-            raise svgsafe.SvgError("the browser is installed but did not produce a picture: %s" % BROKEN[kind])
-    raise svgsafe.SvgError("a page screenshot needs Chrome, Chromium or Edge")
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("src", nargs="?")
     ap.add_argument("--out")
-    ap.add_argument("--size", type=int, default=512, help="canvas width in px (default 512)")
-    ap.add_argument("--height", type=int, help="canvas height (default: same as --size)")
+    ap.add_argument("--size", type=int, default=512, help="canvas side in px, 1-4096 (default 512)")
     ap.add_argument("--bg", help="background colour; default transparent")
-    ap.add_argument("--pad", type=float, default=0.0, help="padding as a fraction of the canvas, 0-0.45")
-    ap.add_argument("--circle", action="store_true", help="clip the canvas to a circle (avatar preview)")
     ap.add_argument("--force", action="store_true", help="replace an existing output file")
     ap.add_argument("--which", action="store_true", help="print the renderer and exit")
     a = ap.parse_args()
@@ -276,22 +278,19 @@ def main():
         sys.exit(0 if found else 3)
     if not a.src or not a.out:
         ap.error("src and --out are required")
-    if not 1 <= a.size <= 4096 or not 0 <= a.pad <= 0.45:
-        ap.error("--size must be 1-4096 and --pad 0-0.45")
+    if not 1 <= a.size <= svgsafe.MAX_CANVAS:
+        ap.error("--size must be 1-%d" % svgsafe.MAX_CANVAS)
     out = os.path.abspath(a.out)
-    if os.path.abspath(a.src) == out:
-        svgsafe.die("output would overwrite the input")
-    if os.path.exists(out) and not a.force:
-        svgsafe.die("%s exists; pass --force to replace it" % out)
-    if not os.path.isdir(os.path.dirname(out)):
-        svgsafe.die("folder %s does not exist" % os.path.dirname(out))
     try:
-        kind = render_image(a.src, out, a.size, a.height, a.bg, a.pad, a.circle)
+        safeio.check_target(out, [a.src], force=a.force)
+        kind = render_image(a.src, out, a.size, a.bg)
+    except safeio.WriteRefused as exc:
+        svgsafe.die(str(exc))
     except svgsafe.SvgError as exc:
         sys.stderr.write("error: %s\n" % exc)
         sys.exit(3 if "no renderer" in str(exc) else 2)
     print("rendered %s (%dx%d) with the %s renderer. Open it and look before saying anything about it."
-          % (out, a.size, a.height or a.size, kind))
+          % (out, a.size, a.size, kind))
 
 
 if __name__ == "__main__":

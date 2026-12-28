@@ -1,6 +1,6 @@
 # Filing in the United States (USPTO)
 
-All figures and rules read on the linked USPTO pages on **2026-12-27**. Fees and forms change: open the page again on the day and say in the pack when you checked. The agent prepares; the applicant or their attorney files, signs and pays.
+All figures and rules read on the linked USPTO pages on **2026-12-28**. Fees and forms change: open the page again on the day and say in the pack when you checked. The agent prepares; the applicant or their attorney files, signs and pays.
 
 ## 1. Who may file, and who needs an attorney
 
@@ -65,7 +65,7 @@ Sources: process page above; https://www.uspto.gov/trademarks/apply/intent-use-i
 1. After publication with no opposition, a **notice of allowance** issues, about eight weeks after the publication date.
 2. Within **six months** of the notice: file a **statement of use** ($150 per class) or a first **extension request** ($125 per class).
 3. Up to four more six-month extensions are possible, each needing good cause; the total cannot exceed **36 months** from the notice of allowance.
-4. Miss it and the application is abandoned; fees are not refunded. A petition to revive must be filed within two months ($250).
+4. Miss it and the application is abandoned; fees are not refunded. A petition to revive ($250) must be filed no later than **two months after the issue date of the Notice of Abandonment**; if the notice never arrived, within two months of learning of the abandonment and no later than six months after the abandonment date shown in TSDR (https://www.uspto.gov/trademarks/apply/reviving-abandoned-application). At most **five** extension requests exist, six months each.
 5. Before approval for publication, use can instead be claimed by an amendment to allege use ($150 per class).
 6. Registration issues roughly two months after the statement of use is approved.
 
@@ -108,7 +108,9 @@ Source: https://www.uspto.gov/trademarks/maintain/keeping-your-registration-aliv
 | Between years 5 and 6 | Declaration of use (Section 8) | $325 |
 | Same window, optional | Combined with declaration of incontestability (Sections 8 and 15) | $575 (Section 15 alone: $250) |
 | Between years 9 and 10, then every 10 years | Declaration of use and renewal (Sections 8 and 9) | $650 |
-| Six-month grace period after each deadline | Same filing, late | +$100 per class |
+| Six-month grace period after each deadline | Same filing, late | Section 8 alone: +$100 per class. Sections 8 and 9 together: +$200 per class |
+
+**Registered through Madrid (Section 66(a))? This table is not yours.** File a **Section 71** declaration instead ($325 per class, +$100 in the grace period) between years 5 and 6, between years 9 and 10 and every 10 years after the US registration date; there is no Section 9 renewal at the USPTO: the international registration is renewed with WIPO every 10 years, on its own date (https://www.uspto.gov/ip-policy/international-protection/madrid-protocol/inbound-post-registration). In `scripts/deadlines.py` use `registered_madrid` and `office_action_madrid`.
 
 Miss the grace period and the registration is cancelled or expires; the only way back is a new application. Each declaration needs a specimen of current use. Incontestability needs, among other things, five years of continuous use and a Principal Register registration.
 
@@ -126,4 +128,4 @@ Filing puts the owner's details on a public record, and offers and "invoices" fo
 
 ## Pack checklist
 
-Owner name, entity type, domicile address · attorney (required if domiciled abroad) · mark type and drawing, description, colour claim · classes and ID Manual identifications · basis per class, dates of use · specimen per class with URL and date, or the plan to file a statement of use · fees from `scripts/fees.py` · deadlines from `scripts/deadlines.py --office us` · the scam warning · date every figure was re-checked.
+Owner name, entity type, domicile address · attorney (required if domiciled abroad) · mark type and drawing, description, colour claim · classes and ID Manual identifications · basis per class, dates of use · specimen per class with URL and date, or the plan to file a statement of use · fees from `scripts/fees.py` · deadlines from `scripts/deadlines.py --office us --event published=YYYY-MM-DD` · the scam warning · date every figure was re-checked.

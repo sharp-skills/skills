@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Official application fees for UK, US and EU, added up for N classes.
 
-Standard library only, no network. The figures were read on the official
-pages on 2026-12-27 (URLs printed with every result). Fees change: the output
+Standard library only, no network. UK and US figures were re-read on the
+official pages on 2026-12-28. The EUIPO page refused automated access that
+day, so the EU figures stand as read on 2026-12-27 and the output says so
+(URLs printed with every result). Fees change: the output
 is an estimate to plan with, and the office's fee page decides. Lawyer or
 attorney fees are NOT included anywhere.
 
@@ -15,7 +17,9 @@ import sys
 
 sys.dont_write_bytecode = True
 
-CHECKED = "2026-12-27"
+CHECKED = "2026-12-28"
+EU_CHECKED = "2026-12-27; NOT re-read on 2026-12-28, the page refused automated access: open it yourself"
+MAX_EXTENSIONS = 5      # https://www.uspto.gov/trademarks/apply/intent-use-itu-applications
 UK_URL = "https://www.gov.uk/how-to-register-a-trade-mark/start-your-application"
 UK_FEES_URL = "https://www.gov.uk/government/publications/trade-mark-forms-and-fees/trade-mark-forms-and-fees"
 US_URL = "https://www.uspto.gov/trademarks/trademark-fee-information"
@@ -25,7 +29,7 @@ UK = {"online_first": 205, "extra_class": 60, "paper_first": 250, "series_extra_
       "right_start_half": 125, "right_start_half_extra": 30, "renewal": 245, "renewal_extra": 60,
       "opposition_5_1_5_2": 125, "opposition_other": 250}
 US = {"base": 350, "insufficient": 100, "freeform": 200, "extra_1000": 200, "sou": 150,
-      "sou_extension": 125, "revive": 250, "sec8": 325, "sec8_15": 575, "sec8_9": 650, "grace": 100,
+      "sou_extension": 125, "revive": 250, "sec8": 325, "sec8_15": 575, "sec8_9": 650, "grace": 100, "grace_8_9": 200,
       "sec15": 250}
 EU = {"first": 850, "second": 50, "third_plus": 150, "paper_first": 1000, "opposition": 320}
 
@@ -76,7 +80,7 @@ def eu(n, paper=False):
     return lines
 
 
-def show(title, cur, lines, url, note=""):
+def show(title, cur, lines, url, note="", read=None):
     print("\n%s" % title)
     for label, amount in lines:
         print("  %-70s %s %6d" % (label, cur, amount))
@@ -84,17 +88,17 @@ def show(title, cur, lines, url, note=""):
     print("  attorney/representative cost: not included")
     if note:
         print("  " + note)
-    print("  source (read %s): %s" % (CHECKED, url))
+    print("  source (read %s): %s" % (read or CHECKED, url))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--classes", type=int, required=True)
+    ap.add_argument("--classes", type=int, required=True, help="number of classes, 1-45")
     ap.add_argument("--uk-right-start", action="store_true")
     ap.add_argument("--uk-series", type=int, default=0, help="number of marks in a UK series (max 6)")
     ap.add_argument("--uk-paper", action="store_true")
     ap.add_argument("--us-intent-to-use", action="store_true")
-    ap.add_argument("--us-extensions", type=int, default=0, help="statement-of-use extension requests")
+    ap.add_argument("--us-extensions", type=int, default=0, help="statement-of-use extension requests (0-5)")
     ap.add_argument("--us-freeform", type=int, default=0, help="classes using free-form goods text")
     ap.add_argument("--us-insufficient", type=int, default=0, help="classes with insufficient information")
     ap.add_argument("--us-extra-1000", type=int, default=0, help="extra 1,000-character blocks")
@@ -105,23 +109,38 @@ def main():
         ap.error("--classes must be 1-45")
     if not 0 <= a.uk_series <= 6:
         ap.error("a UK series holds at most 6 marks")
+    for flag, val in (("--us-freeform", a.us_freeform), ("--us-insufficient", a.us_insufficient),
+                      ("--us-extra-1000", a.us_extra_1000), ("--us-extensions", a.us_extensions)):
+        if val < 0:
+            ap.error("%s cannot be negative" % flag)
     if a.us_freeform > n or a.us_insufficient > n:
         ap.error("surcharged classes cannot exceed --classes")
+    if a.us_extra_1000 > 1000:
+        ap.error("--us-extra-1000 is a count of 1,000-character blocks (0-1000)")
+    if a.us_extensions > MAX_EXTENSIONS:
+        ap.error("the USPTO allows at most %d extension requests for a statement of use" % MAX_EXTENSIONS)
     if a.us_extensions and not a.us_intent_to_use:
         ap.error("--us-extensions only applies with --us-intent-to-use")
     if a.uk_right_start and a.uk_paper:
         ap.error("choose one of --uk-right-start and --uk-paper")
     print("Official fees for %d class(es). Estimate only; confirm on the office's fee page before paying." % n)
     show("UK (UK IPO)", "GBP", uk(n, a.uk_right_start, a.uk_series, a.uk_paper), UK_URL + " and " + UK_FEES_URL,
-         "Renewal every 10 years: GBP %d + GBP %d per extra class." % (UK["renewal"], UK["renewal_extra"]))
+         "Renewal every 10 years: GBP %d + GBP %d per extra class; GBP 60 more if renewed in the 6 months "
+         "after expiry. Restoring a lapsed mark (form TM13): GBP 125 on top of the renewal fee."
+         % (UK["renewal"], UK["renewal_extra"])
+         + (" Paper: the fees page gives no separate extra-class figure; the general GBP 60 is used, confirm on form TM3."
+            if a.uk_paper and n > 1 else ""))
     show("US (USPTO, Section 1 or 44 application)", "USD",
          us(n, a.us_intent_to_use, a.us_freeform, a.us_insufficient, a.us_extra_1000, a.us_extensions), US_URL,
          "Upkeep per class: USD %d declaration of use in years 5-6 (USD %d with incontestability), USD %d "
-         "declaration + renewal in years 9-10; USD %d per class in a grace period. An applicant domiciled "
-         "outside the US must be represented by a US-licensed attorney."
-         % (US["sec8"], US["sec8_15"], US["sec8_9"], US["grace"]))
+         "declaration + renewal in years 9-10. Filed in the six-month grace period: USD %d more per class "
+         "for the declaration alone, USD %d more per class for declaration + renewal together. A Madrid-based "
+         "registration files a Section 71 declaration instead (USD %d, grace USD %d) and renews at WIPO, not "
+         "the USPTO. An applicant domiciled outside the US must be represented by a US-licensed attorney."
+         % (US["sec8"], US["sec8_15"], US["sec8_9"], US["grace"], US["grace_8_9"], US["sec8"], US["grace"]))
     show("EU (EUIPO, individual mark)", "EUR", eu(n, a.eu_paper), EU_URL,
-         "Fee due within 1 month of filing. Opposition by a third party costs them EUR %d." % EU["opposition"])
+         "Fee due within 1 month of filing. Opposition by a third party costs them EUR %d." % EU["opposition"],
+         read=EU_CHECKED)
 
 
 if __name__ == "__main__":

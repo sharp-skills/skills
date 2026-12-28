@@ -18,6 +18,7 @@ import svgsafe  # noqa: E402
 import svggeom  # noqa: E402
 
 SS = 4  # vertical sub-scanlines per pixel; horizontal coverage is exact
+MAX_POINTS = 150000     # outline points after curves are cut into lines: beyond this, pure Python takes minutes
 
 
 def _edges(polys):
@@ -109,7 +110,9 @@ def _blend(canvas, width, rows, rgb, alpha):
         for px, c in enumerate(acc):
             if c <= 0:
                 continue
-            a = min(1.0, c) * alpha
+            a = min(1.0, c) * max(0.0, min(1.0, alpha))
+            if a <= 0:
+                continue
             o = base + px * 4
             da = canvas[o + 3] / 255.0
             oa = a + da * (1 - a)
@@ -121,8 +124,9 @@ def _blend(canvas, width, rows, rgb, alpha):
             canvas[o + 3] = int(round(oa * 255))
 
 
-def paint(geom, width, height, bg=None, pad=0.0, circle=False):
+def paint(geom, width, height, bg=None):
     """Render loaded geometry, contained and centred. Returns RGBA bytearray."""
+    pad = 0.0
     if geom["unsupported"]:
         raise svgsafe.SvgError("the built-in renderer cannot draw this file faithfully (it uses: %s)"
                                % ", ".join(geom["unsupported"]))
@@ -137,8 +141,13 @@ def paint(geom, width, height, bg=None, pad=0.0, circle=False):
 
     def dev(pts):
         return [(x * s + ox, y * s + oy) for x, y in pts]
+    points = 0
     for d in geom["drawables"]:
         flats = [(svggeom.flatten(sub, tol), sub["closed"]) for sub in d["subpaths"]]
+        points += sum(len(p) for p, _ in flats)
+        if points > MAX_POINTS:
+            raise svgsafe.SvgError("the built-in renderer will not draw this file: more than %d outline points"
+                                   % MAX_POINTS)
         if d["fill"] is not None:
             rows = _cover([dev(p) for p, _ in flats if len(p) > 2], d["rule"], width, height)
             _blend(canvas, width, rows, d["fill"], d["opacity"] * d.get("fill_opacity", 1.0))
@@ -148,17 +157,12 @@ def paint(geom, width, height, bg=None, pad=0.0, circle=False):
                 polys += _stroke_polys(dev(p), closed, d["stroke_width"] * s)
             rows = _cover(polys, "nonzero", width, height)
             _blend(canvas, width, rows, d["stroke"], d["opacity"] * d.get("stroke_opacity", 1.0))
-    if circle:
-        cx, cy, r = width / 2.0, height / 2.0, min(width, height) / 2.0
-        for py in range(height):
-            for px in range(width):
-                if math.hypot(px + 0.5 - cx, py + 0.5 - cy) > r:
-                    canvas[(py * width + px) * 4:(py * width + px) * 4 + 4] = b"\0\0\0\0"
     return canvas
 
 
-def paint_png(src_png, width, height, bg=None, pad=0.0):
+def paint_png(src_png, width, height, bg=None):
     """Contain a PNG in the box by box resampling (for competitor images)."""
+    pad = 0.0
     sw, sh, px = pngio.read(src_png)
     canvas = bytearray(width * height * 4)
     if bg is not None:
@@ -193,12 +197,23 @@ def paint_png(src_png, width, height, bg=None, pad=0.0):
     return canvas
 
 
-def render(src, out_png, width, height, bg=None, pad=0.0, circle=False):
+def render(src, out_png, width, bg=None):
+    """Draw src on a square canvas. Anything this renderer cannot do faithfully, or a
+    number that makes no sense (a huge canvas, coordinates of 1e999), is an SvgError:
+    the caller then reports "not rendered"."""
+    if not isinstance(width, int) or not 1 <= width <= svgsafe.MAX_CANVAS:
+        raise svgsafe.SvgError("canvas size must be 1-%d pixels" % svgsafe.MAX_CANVAS)
     rgb = svgsafe.parse_colour(bg) if bg else None
-    if src.lower().endswith(".svg"):
-        canvas = paint(svggeom.load(src), width, height, rgb, pad, circle)
-    elif src.lower().endswith(".png"):
-        canvas = paint_png(src, width, height, rgb, pad)
-    else:
-        raise svgsafe.SvgError("the built-in renderer reads SVG and PNG only (%s)" % os.path.basename(src))
-    pngio.write(out_png, width, height, canvas)
+    try:
+        if src.lower().endswith(".svg"):
+            canvas = paint(svggeom.load(src), width, width, rgb)
+        elif src.lower().endswith(".png"):
+            canvas = paint_png(src, width, width, rgb)
+        else:
+            raise svgsafe.SvgError("the built-in renderer reads SVG and PNG only (%s)" % os.path.basename(src))
+    except pngio.PngError as exc:
+        raise svgsafe.SvgError(str(exc))
+    except (ValueError, OverflowError, ZeroDivisionError, IndexError, RecursionError, MemoryError) as exc:
+        raise svgsafe.SvgError("the built-in renderer cannot draw %s (%s: %s)"
+                               % (os.path.basename(src), type(exc).__name__, str(exc)[:80]))
+    pngio.write(out_png, width, width, canvas)

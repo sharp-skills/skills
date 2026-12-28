@@ -1,6 +1,6 @@
 # After filing: deadlines, upkeep, symbols, scams, watching, policy
 
-Facts read 2026-12-27; each rule's source is in the filing reference for that office.
+Facts read 2026-12-28 (EU row: 2026-12-27, not re-read, the EUIPO pages refused automated access); each rule's source is in the filing reference for that office.
 
 A logo's appearance can also be protected as a registered design, a separate right with its own office procedure: not researched here; name it and send the person to the office's design pages.
 
@@ -10,7 +10,7 @@ Run `scripts/deadlines.py --office <us|uk|eu|madrid> --event name=YYYY-MM-DD ...
 
 | Office | Event → deadline |
 |---|---|
-| US | Office action → reply in 3 months (one paid 3-month extension). Publication → 30 days for opposition. Notice of allowance → statement of use or extension in 6 months, 36 months at most. Abandonment → petition to revive in 2 months. Registration → declarations between years 5-6 and 9-10, then every 10 years, each with a 6-month paid grace period. |
+| US | Office action → reply in 3 months (one paid 3-month extension). Publication → 30 days for opposition. Notice of allowance → statement of use or extension in 6 months, 36 months at most. Notice of Abandonment → petition to revive within 2 months of its issue date (never received: 6 months from the abandonment date at the latest). Registration → declarations between years 5-6 and 9-10, then every 10 years, each with a 6-month paid grace period. **Madrid-based (Section 66(a)): office action → 6 months, no extension; Section 71 declarations in the same windows; renewal at WIPO, not the USPTO: events `office_action_madrid`, `registered_madrid`.** |
 | UK | Right Start report → 28 days to decide. Examination report → 2 months to resolve objections. Publication → 2 months for opposition. Registration → renew every 10 years; revocable after 5 years without genuine use. |
 | EU | Filing → fee within 1 month. Publication → 3 months for opposition. Registration → genuine use within 5 years; renew at 10 years. |
 | Madrid | Designation notified → refusal possible for 12 months (18 or more for some members). International registration → renew at 10 years. |

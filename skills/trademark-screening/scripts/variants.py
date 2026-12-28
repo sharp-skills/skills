@@ -31,6 +31,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import places  # noqa: E402
+import safeio  # noqa: E402
 
 SWAPS = [("ph", "f"), ("f", "ph"), ("c", "k"), ("k", "c"), ("ck", "k"), ("qu", "kw"), ("kw", "qu"),
          ("x", "ks"), ("ks", "x"), ("s", "z"), ("z", "s"), ("y", "i"), ("i", "y"), ("ee", "ea"),
@@ -55,9 +56,15 @@ def check_log(path):
     """Validate a filled-in query log. Returns (problems, summary_lines)."""
     if not os.path.isfile(path):
         return ["%s: file not found" % path], []
-    with open(path, encoding="utf-8", newline="") as fh:
-        rows = list(csv.DictReader(fh))
-    if not rows or any(c not in rows[0] for c in COLUMNS):
+    try:
+        if os.path.getsize(path) > places.MAX_LEDGER:
+            return ["%s: too large to be a query log" % path], []
+        with open(path, encoding="utf-8", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        return ["%s: cannot be read as a query log (%s)" % (path, str(exc)[:100])], []
+    if not rows or any(not isinstance(rows[0].get(c), str) for c in COLUMNS) or \
+            any(not isinstance(r.get(c), str) for r in rows for c in COLUMNS):
         return ["%s: not a query log (needs the columns %s)" % (path, ", ".join(COLUMNS))], []
     problems, by_status, per_source = [], {}, {}
     total = opened = 0
@@ -109,7 +116,7 @@ def check_log(path):
 
 def variants(name):
     base = re.sub(r"\s+", " ", name.strip().lower())
-    words = re.findall(r"[a-z0-9]+", base)
+    words = re.findall(places.WORD, base)       # letters of any alphabet: caf\u00e9 stays caf\u00e9
     joined = "".join(words)
     out = {}
     if not words:
@@ -164,6 +171,8 @@ def main():
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--kind", choices=places.KINDS, help="what the name is for: picks the places to open")
     ap.add_argument("--what", default="", help='what is sold, in a few words, e.g. "invoicing app for plumbers"')
+    ap.add_argument("--store", nargs="*", default=[], metavar="CC",
+                    help="two-letter country codes of the app stores to search (default: from --countries)")
     ap.add_argument("--ledger", metavar="FILE", help="write the places as a ledger to fill while searching")
     ap.add_argument("--verify", nargs="+", metavar=("LEDGER", "REPORT"),
                     help="check a filled ledger against the finished report (give both files)")
@@ -203,9 +212,15 @@ def main():
         ap.error("--classes takes numbers, e.g. --classes 9 42")
     if any(not 1 <= c <= 45 for c in a.classes):
         ap.error("Nice classes run from 1 to 45")
+    try:
+        a.name = places.clean_name(a.name)
+    except ValueError as exc:
+        ap.error(str(exc))
+    a.what = re.sub(r"[\x00-\x1f\x7f|]+", " ", a.what)[:200].strip()
+    a.store = [c.lower() for part in a.store for c in re.split(r"[,;\s]+", part) if c]
+    if any(not re.fullmatch(r"[a-z]{2}", c) for c in a.store) or len(a.store) > 5:
+        ap.error("--store takes up to five two-letter country codes, e.g. --store de fr")
     base, joined, words, var = variants(a.name)
-    if not joined:
-        ap.error("name has no letters or digits")
     ic = " AND IC:(%s)" % " ".join("%03d" % c for c in a.classes) if a.classes else ""
     quoted = '"%s"' % base
     swaps = [v for v, why in var.items() if why.startswith("sound/spelling") and " " not in v][:3]
@@ -232,12 +247,14 @@ def main():
     elif len(joined) > 4:
         cut = max(3, len(joined) * 2 // 3)
         queries.append(("same start", "CM:%s* AND LD:true%s" % (joined[:cut], ic)))
-    queries.append(("exact, dead (a former owner may still trade)", "CM:%s AND LD:false" % quoted))
-    queries = queries[:10]
+    # the first ten, then ALWAYS the dead-mark query: cutting it would hide a former owner who still trades
+    queries = queries[:10] + [("exact, dead (a former owner may still trade)", "CM:%s AND LD:false" % quoted)]
     plain = [base] + ([joined] if joined != base else []) + swaps
     countries = a.countries or []
     print("Name: %s%s" % (base, "   classes: %s" % ", ".join(str(c) for c in a.classes) if a.classes else ""))
-    kind, rows = places.plan(a.name, a.kind, a.what, countries)
+    kind, rows = places.plan(a.name, a.kind, a.what, countries, a.store)
+    store_note = places.stores_for(countries, a.store)[2]
+    lat = places.latin(words)
     todo = [r for r in rows if r["outcome"] == "?"]
     print("\n1. FIRST: the exact name where such products live, in the person's own market (kind: %s)" % kind)
     print("   Asking for this check is the consent to look the name up: run all of it, ask nothing first.")
@@ -255,6 +272,12 @@ def main():
     for r in rows:
         if r["outcome"] != "?":
             print("        " + places.nc_line(r))
+    if store_note and any("store" in r["place"].lower() or "podcast" in r["place"].lower() for r in rows):
+        print("   stores: " + store_note)
+    if lat != words:
+        print("   letters: the name is searched in its own letters%s. This script does not transliterate: if the "
+              "person also\n   writes it another way, run the plan for that spelling too."
+              % (" and without accents" if lat else "; places that take Latin letters only are listed as not checked"))
     if not a.kind:
         print("   kind was not given (%s): pass --kind software|goods|local|media for the right list"
               % ("guessed from --what" if kind != "general" else "general list"))
@@ -287,34 +310,31 @@ def main():
           "A robot check, login or refusal of automated access is final.")
     if a.ledger:
         path = os.path.abspath(a.ledger)
-        if os.path.exists(path) and not a.force:
-            sys.stderr.write("error: %s exists; pass --force to replace it\n" % path)
+        try:
+            safeio.write_text(path, places.ledger_text(base, kind, rows), force=a.force)
+        except (safeio.WriteRefused, OSError) as exc:
+            sys.stderr.write("error: %s\n" % exc)
             sys.exit(2)
-        if not os.path.isdir(os.path.dirname(path)):
-            sys.stderr.write("error: folder %s does not exist\n" % os.path.dirname(path))
-            sys.exit(2)
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(places.ledger_text(base, kind, rows))
         print("wrote the ledger %s (%d places). Fill it as you go; before sending the report run:" % (path, len(rows)))
         print("   python3 %s --verify %s <report file>" % (os.path.abspath(__file__), path))
     else:
         print("No ledger was written: pass --ledger FILE for a name or logo check.")
     if a.log:
         path = os.path.abspath(a.log)
-        if os.path.exists(path) and not a.force:
-            sys.stderr.write("error: %s exists; pass --force to replace it\n" % path)
+        import io
+        buf = io.StringIO(newline="")
+        wr = csv.writer(buf)
+        wr.writerow(COLUMNS)
+        for label, q in queries:
+            wr.writerow(["", "USPTO trademark search", q, label, "", "", "not run", ""])
+        for v in plain:
+            for src in ("web search", "app stores", "UK IPO search", "TMview"):
+                wr.writerow(["", src, v, "", "", "", "not run", ""])
+        try:
+            safeio.write_text(path, buf.getvalue(), force=a.force)
+        except (safeio.WriteRefused, OSError) as exc:
+            sys.stderr.write("error: %s\n" % exc)
             sys.exit(2)
-        if not os.path.isdir(os.path.dirname(path)):
-            sys.stderr.write("error: folder %s does not exist\n" % os.path.dirname(path))
-            sys.exit(2)
-        with open(path, "w", encoding="utf-8", newline="") as fh:
-            wr = csv.writer(fh)
-            wr.writerow(COLUMNS)
-            for label, q in queries:
-                wr.writerow(["", "USPTO trademark search", q, label, "", "", "not run", ""])
-            for v in plain:
-                for src in ("web search", "app stores", "UK IPO search", "TMview"):
-                    wr.writerow(["", src, v, "", "", "", "not run", ""])
         print("wrote %s (every row starts as 'not run'; statuses: %s)" % (path, ", ".join(STATUSES)))
 
 

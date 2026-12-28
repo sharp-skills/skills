@@ -251,8 +251,12 @@ def load(path):
         vals = [0, 0, _num(root, "width", 0), _num(root, "height", 0)]
     if len(vals) != 4 or vals[2] <= 0 or vals[3] <= 0:
         raise svgsafe.SvgError("%s: no usable viewBox (or width/height)" % path)
-    ids = {el.get("id"): el for el in root.iter() if el.get("id")}
+    ids = {}
+    for el in root.iter():
+        if el.get("id") and el.get("id") not in ids:
+            ids[el.get("id")] = el
     out, unsupported = [], set()
+    budget = [svgsafe.MAX_EXPANDED]     # elements visited, <use> followed: svgsafe.parse checked it, this enforces it
 
     def prop(el, name, inherited):
         v = svgsafe.style_map(el).get(name, el.get(name))
@@ -260,7 +264,10 @@ def load(path):
 
     def walk(el, m, inh, groups, depth):
         tag = local(el.tag)
-        if not isinstance(tag, str) or depth > 40:
+        budget[0] -= 1
+        if budget[0] < 0 or depth > svgsafe.MAX_DEPTH:
+            raise svgsafe.SvgError("%s: too many elements once <use> references are followed; refused" % path)
+        if not isinstance(tag, str):
             return
         if tag in SKIP:
             if tag == "style" and (el.text or "").strip():
@@ -311,22 +318,22 @@ def load(path):
              "scale": math.sqrt(abs(m[0] * m[3] - m[1] * m[2]))}
         fill = st.get("fill") or "black"
         if fill.lower() not in ("none", "transparent"):
-            rgb = svgsafe.parse_colour(fill)
-            if rgb is None:
-                unsupported.add("gradient or pattern paint" if fill.startswith("url(") else "paint %r" % fill)
+            got = svgsafe.parse_paint(fill)
+            if got is None:
+                unsupported.add("gradient or pattern paint" if fill.startswith("url(") else "paint %r" % fill[:40])
                 d["paint_server"] = True
-            else:
-                d["fill"] = rgb
-                d["fill_opacity"] = _f(st.get("fill-opacity"), 1.0)
+            elif got[1] > 0:            # the colour's own alpha counts: #00000000 draws nothing
+                d["fill"] = got[0]
+                d["fill_opacity"] = _f(st.get("fill-opacity"), 1.0) * got[1]
         stroke = st.get("stroke")
         if stroke and stroke.lower() not in ("none", "transparent"):
-            rgb = svgsafe.parse_colour(stroke)
-            if rgb is None:
-                unsupported.add("gradient or pattern paint" if stroke.startswith("url(") else "paint %r" % stroke)
-            else:
-                d["stroke"] = rgb
+            got = svgsafe.parse_paint(stroke)
+            if got is None:
+                unsupported.add("gradient or pattern paint" if stroke.startswith("url(") else "paint %r" % stroke[:40])
+            elif got[1] > 0:
+                d["stroke"] = got[0]
                 d["stroke_width"] = _f(st.get("stroke-width"), 1.0) * d["scale"]
-                d["stroke_opacity"] = _f(st.get("stroke-opacity"), 1.0)
+                d["stroke_opacity"] = _f(st.get("stroke-opacity"), 1.0) * got[1]
         if d["fill"] is not None or d["stroke"] is not None or d["paint_server"]:
             out.append(d)
 

@@ -54,9 +54,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("ours")
     ap.add_argument("others", nargs="+")
-    ap.add_argument("--threshold", type=float, default=0.75)
+    ap.add_argument("--threshold", type=float, default=0.75, help="0-1 (default 0.75)")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
+    if not 0 <= a.threshold <= 1:
+        ap.error("--threshold is a number from 0 to 1")
     try:
         base = raster.normalise(raster.mask_of(a.ours, 192), N)
         results = []
@@ -65,7 +67,7 @@ def main():
             score, how = max((iou(base, v), name) for name, v in variants(om))
             results.append({"file": other, "overlap": round(score, 2), "best_match": how,
                             "close": score >= a.threshold})
-    except (svgsafe.SvgError, pngio.PngError) as exc:
+    except (svgsafe.SvgError, pngio.PngError, OSError) as exc:
         sys.stderr.write("error: %s\n" % exc)
         sys.exit(3 if "no renderer" in str(exc) else 2)
     if a.json:
@@ -75,9 +77,10 @@ def main():
             print("%.2f  %-11s %s%s" % (r["overlap"], r["best_match"], r["file"],
                                        "   <-- CLOSE: compare by eye, open its live site and register record"
                                        if r["close"] else ""))
-        if raster.MODE["plate"]:
-            print("At least one image is a figure on a solid tile: the figure was compared, not the tile's outline.")
-    print("Coarse silhouette overlap only. A low number is not a finding of dissimilarity.")
+    note = sys.stderr if a.json else sys.stdout      # --json: the output is the JSON and nothing else
+    if raster.MODE["plate"]:
+        note.write("At least one image is a figure on a solid tile: the figure was compared, not the tile's outline.\n")
+    note.write("Coarse silhouette overlap only. A low number is not a finding of dissimilarity.\n")
     sys.exit(1 if any(r["close"] for r in results) else 0)
 
 

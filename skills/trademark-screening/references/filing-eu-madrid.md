@@ -1,6 +1,6 @@
 # Filing in the EU, through Madrid, and elsewhere
 
-Facts read **2026-12-27**. The EUIPO site refuses automated reading, so its facts here were taken by hand in a browser on that date; expect to open those pages in a browser yourself, and do not try to get round the refusal.
+EU facts read **2026-12-27** and **not re-read on 2026-12-28** (EUIPO pages answered 403, the EUR-Lex regulation page came back empty); Madrid and US facts re-read 2026-12-28. The EUIPO site refuses automated reading, so its facts here were taken by hand in a browser on that date; expect to open those pages in a browser yourself, and do not try to get round the refusal.
 
 ## European Union (EUIPO)
 
