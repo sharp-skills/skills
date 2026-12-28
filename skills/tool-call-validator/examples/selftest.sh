@@ -1,6 +1,8 @@
 #!/bin/sh
 # Self-test for tool-call-validator: safe batch passes; each hazard is caught.
 cd "$(dirname "$0")" || exit 2
+TMP=$(mktemp -d) || exit 2   # every temporary file of this self-test lives here
+trap 'rm -rf "$TMP"' EXIT
 C=../scripts/tool_call_check.py
 fail=0
 
@@ -28,10 +30,10 @@ echo "$out" | python3 -c "import json,sys;d=json.load(sys.stdin);assert set(d['t
 echo "$out" | python3 -c "import json,sys;d=json.load(sys.stdin)['_needs_review'];assert d['general_executors']['tools']==['bash'];assert d['side_effecting']['tools']==['write_file']" \
   && echo "PASS  bash flagged as general-executor; write_file as side-effecting (neither auto-marked)" || { echo "FAIL  needs-review buckets"; fail=1; }
 # the extracted schema feeds the REAL validator unchanged
-python3 "$X" mcp-tools.json --out /tmp/tcv_tools.json 2>/dev/null
-python3 "$C" --schema /tmp/tcv_tools.json --calls calls.good.jsonl >/dev/null 2>&1
+python3 "$X" mcp-tools.json --out "$TMP"/tcv_tools.json 2>/dev/null
+python3 "$C" --schema "$TMP"/tcv_tools.json --calls calls.good.jsonl >/dev/null 2>&1
 [ $? -eq 0 ] && echo "PASS  extracted schema validates real calls -> exit 0" || { echo "FAIL  extracted validate"; fail=1; }
-rm -f /tmp/tcv_tools.json
+rm -f "$TMP"/tcv_tools.json
 
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

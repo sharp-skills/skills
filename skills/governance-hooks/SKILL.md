@@ -66,7 +66,7 @@ python3 .../governance_check.py hook --config zones.json
 
 ## Verification checklist
 
-- [ ] `sh examples/selftest.sh` passes (allowed edit → 0, no-touch hit → 2, secret read/cmd → 2, override honored → 0, drift caught).
+- [ ] `sh examples/selftest.sh` passes (allowed edit → 0, no-touch hit → 2, secret read/cmd → 2, override honored → 0, drift caught; hook with unparseable input or a damaged rule → 0 with a warning, unless a healthy rule calls for a block → 2, any command with a missing or unreadable config → 2).
 - [ ] The hook is wired for write/edit tools *and* shell commands (a shell `echo > file` bypasses an edit-only hook).
 - [ ] A blocked operation's stderr names the zone and the reason.
 - [ ] `zones.json` is itself inside a no-touch zone (the guard guards its own rules).

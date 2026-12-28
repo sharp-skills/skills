@@ -71,7 +71,7 @@ python3 .../output_validate.py --schema json-validation/out.schema.json --output
 
 ## Verification checklist
 
-- [ ] `sh examples/selftest.sh` passes (prose clean → 0, ambiguous/missing/out-of-range → 1, missing spec → 2; JSON clean/fenced/prose/trailing-comma → 0, bad enum-or-bounds and non-JSON → 1, missing schema → 2).
+- [ ] `sh examples/selftest.sh` passes (prose clean → 0, ambiguous/missing/out-of-range → 1, missing spec → 2; JSON clean/fenced/prose/trailing-comma → 0, bad enum-or-bounds and non-JSON → 1, missing schema → 2; output the parser gives up on — overlong number, too-deep nesting, not UTF-8 → 1, the same damage in the schema → 2).
 - [ ] Conflicting prose values produce `ambiguous`, and the caller re-asks rather than guessing.
 - [ ] Only value-preserving JSON repairs are applied; nothing is invented.
 - [ ] Invalid output triggers a bounded re-ask carrying the specific error, not a crash or a coercion.

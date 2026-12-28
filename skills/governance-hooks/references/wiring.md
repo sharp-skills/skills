@@ -54,6 +54,7 @@ Conventions the adapter follows (match your harness's contract):
 - stdin: `{"tool_name": "...", "tool_input": {...}}`
 - exit 0 = allow; exit 2 = block, stderr is surfaced to the model
 - unparseable input or internal error = exit 0 (fail-open; see SKILL.md)
+- missing or unreadable `zones.json` = exit 2 (blocks: without rules nothing is guarded)
 
 Keep the hook wiring file itself out of version-controlled agent-editable
 space, or list it as a no-touch zone — otherwise the first thing a confused
