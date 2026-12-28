@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Validate a multi-agent registry JSON file for wiring consistency."""
+"""Validate a multi-agent registry JSON file for wiring consistency.
+
+Exit codes: 0 = no errors (warnings allowed), 1 = errors, or a registry that is
+missing, not JSON or not shaped like a registry.
+"""
 
 import argparse
 import json
@@ -194,4 +198,9 @@ EXAMPLES
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
+        # One readable line instead of a traceback; exit 1 is this script's code for any error.
+        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
+        sys.exit(1)

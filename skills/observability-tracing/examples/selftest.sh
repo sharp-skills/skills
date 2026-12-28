@@ -24,6 +24,14 @@ echo "$out" | grep -q "\[warn\] line 3 malformed JSON" \
 echo "$out" | grep -q "analyst" \
   && echo "PASS  surviving events still rendered" || { echo "FAIL  surviving events"; fail=1; }
 
+# any other unreadable line (a number too long to read, not an object) is skipped the same way
+BAD=$(mktemp -d) || exit 2
+{ head -1 traces/corrupt-run.jsonl; python3 -c 'print("{\"n\": " + "9" * 5000 + "}")'; echo '[1]'; sed -n 2p traces/corrupt-run.jsonl; } > "$BAD/odd.jsonl"
+out=$(python3 "$V" --traces-dir "$BAD" odd 2>&1); code=$?
+rm -rf "$BAD"
+[ $code -eq 0 ] && echo "$out" | grep -q "line 3 malformed" && echo "$out" | grep -q "analyst" \
+  && echo "PASS  odd lines are named and the rest is rendered" || { echo "FAIL  odd lines (got $code)"; fail=1; }
+
 # a trace that does not exist is an error, not an empty render
 python3 "$V" --traces-dir traces no-such-run >/dev/null 2>&1
 [ $? -eq 1 ] && echo "PASS  missing trace -> exit 1" || { echo "FAIL  missing trace"; fail=1; }

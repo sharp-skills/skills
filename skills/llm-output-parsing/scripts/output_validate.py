@@ -102,24 +102,36 @@ def main() -> int:
     if not isinstance(schema, dict):
         die("schema must be a JSON object")
     try:
-        raw = Path(args.output).read_text(encoding="utf-8")
+        data = Path(args.output).read_bytes()
     except OSError as exc:
         die(f"cannot read output {args.output}: {exc}")
 
     problems: list[str] = []
 
-    candidate = extract(raw)
+    # From here on everything that goes wrong is the model's output, not the caller's input: exit 1
+    # (re-ask), never 2. That includes bytes that are not UTF-8, nesting too deep to parse and a number
+    # too long to read — json.loads reports the last two as RecursionError / plain ValueError.
+    try:
+        raw = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        print(f"✗ the output is not UTF-8 text: {exc}; re-ask.", file=sys.stderr)
+        return 1
+    try:
+        candidate = extract(raw)
+    except RecursionError:
+        candidate = None
     if candidate is None:
         print("✗ no JSON found in the output — the model returned prose; re-ask.", file=sys.stderr)
         return 1
     try:
-        doc = json.loads(candidate)
-    except json.JSONDecodeError:
         try:
+            doc = json.loads(candidate)
+        except json.JSONDecodeError:
             doc = json.loads(repair(candidate))
-        except json.JSONDecodeError as exc:
-            print(f"✗ extracted text is not valid JSON even after safe repair: {exc}", file=sys.stderr)
-            return 1
+    except (ValueError, RecursionError) as exc:
+        print(f"✗ extracted text is not valid JSON even after safe repair: {type(exc).__name__}: {str(exc)[:200]}",
+              file=sys.stderr)
+        return 1
 
     if not isinstance(doc, dict):
         print("✗ top-level output is not an object", file=sys.stderr)
@@ -156,4 +168,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
+        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
+        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
+        sys.exit(2)

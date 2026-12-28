@@ -120,9 +120,15 @@ def main() -> int:
     if not isinstance(targets, list) or not targets:
         die("spec has no non-empty 'targets' list")
     try:
-        text = Path(args.output).read_text(encoding="utf-8")
+        data = Path(args.output).read_bytes()
     except OSError as exc:
         die(f"cannot read output {args.output}: {exc}")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        # The model's output is unusable, the caller's input is fine: exit 1 (re-ask), not 2.
+        print(f"✗ the output is not UTF-8 text: {exc}; re-ask.", file=sys.stderr)
+        return 1
 
     problems: list[str] = []
     for t in targets:
@@ -152,4 +158,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
+        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
+        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
+        sys.exit(2)
