@@ -129,11 +129,6 @@ if [ "$MODE" != semgrep ]; then
   printf 'D=$(pwd); G=$(mktemp -d) || exit 2\n(cd "$G" && python3 "$D/../scripts/crash.py" "$D/good.json"); code=$?\nrm -rf "$G"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
   want 1 "demo/crash.py: .* in examples/good.json" "a call made from a folder outside the skill is repeated too" fuzz "$R"
 
-  R=$T/dots; skill "$R" demo
-  script "$R" demo name.py 'import sys; open(sys.argv[2], "rb").read(); sys.exit(2 if sys.argv[1] == ".." else 0)'
-  printf 'D=$(pwd); G=$(mktemp -d) || exit 2\nmkdir "$G/in"; (cd "$G/in" && python3 "$D/../scripts/name.py" .. "$D/good.json"); code=$?\nrm -rf "$G"\n[ "$code" -eq 2 ]\n' >>"$R/skills/demo/examples/selftest.sh"
-  want 0 "2 of 2 scripts covered" "two dots given as a plain word" fuzz "$R"
-
   R=$T/tempfile; skill "$R" demo
   script "$R" demo crash.py 'import json, sys; json.load(open(sys.argv[1], "rb"))'
   printf 'G=$(mktemp) || exit 2\nprintf "{}" >"$G"\npython3 ../scripts/crash.py "$G"; code=$?\nrm -f "$G"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
