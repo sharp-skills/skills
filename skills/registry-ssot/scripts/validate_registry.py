@@ -2,7 +2,8 @@
 """Validate a multi-agent registry JSON file for wiring consistency.
 
 Exit codes: 0 = no errors (warnings allowed), 1 = errors, or a registry that is
-missing, not JSON or not shaped like a registry.
+missing, not JSON, or damaged so that the checks cannot run. An empty "agents"
+value of the wrong type (such as {}) is read as "no agents" and passes.
 """
 
 import argparse
