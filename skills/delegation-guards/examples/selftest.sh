@@ -2,6 +2,8 @@
 # Self-test for delegation-guards: a within-budget tree passes; depth, fan-out,
 # cycle, and total-size breaches are caught.
 cd "$(dirname "$0")" || exit 2
+TMP=$(mktemp -d) || exit 2   # every temporary file of this self-test lives here
+trap 'rm -rf "$TMP"' EXIT
 C=../scripts/delegation_check.py
 fail=0
 
@@ -16,9 +18,9 @@ echo "$out" | grep -q "delegation cycle detected" && echo "PASS  cycle caught" |
 echo "$out" | grep -q "13 nodes (> max_total 12)" && echo "PASS  swarm-over-budget caught" || { echo "FAIL  total"; fail=1; }
 
 # unresolved parent
-printf '%s' '{"nodes":[{"id":"x","parent":"ghost"}]}' > /tmp/dg_ghost.json
-out=$(python3 "$C" --tree /tmp/dg_ghost.json --policy policy.json 2>&1); code=$?
-rm -f /tmp/dg_ghost.json
+printf '%s' '{"nodes":[{"id":"x","parent":"ghost"}]}' > "$TMP"/dg_ghost.json
+out=$(python3 "$C" --tree "$TMP"/dg_ghost.json --policy policy.json 2>&1); code=$?
+rm -f "$TMP"/dg_ghost.json
 [ $code -eq 1 ] && echo "PASS  unresolved parent -> exit 1" || { echo "FAIL  ghost parent (got $code)"; fail=1; }
 echo "$out" | grep -q "parent 'ghost' is not a known node" && echo "PASS  dangling parent named" || { echo "FAIL  ghost detail"; fail=1; }
 
@@ -51,15 +53,24 @@ python3 "$C" --tree no-such.json --policy policy.json >/dev/null 2>&1
 # --- extractor: reconstruct the tree from a real trace, then audit it ---
 # You don't hand-write spawns.json; the trace already has the parent links.
 X=../scripts/extract_spawns.py
-python3 "$X" spawns-trace.jsonl --out /tmp/dg_spawns.json 2>/dev/null
+python3 "$X" spawns-trace.jsonl --out "$TMP"/dg_spawns.json 2>/dev/null
 [ $? -eq 0 ] && echo "PASS  extract_spawns builds a tree from a trace" || { echo "FAIL  extract"; fail=1; }
 # 5 agent-turn spans; the tool_call span is NOT a spawn and is skipped
-n=$(python3 -c "import json;print(len(json.load(open('/tmp/dg_spawns.json'))['nodes']))")
+n=$(python3 -c "import json;print(len(json.load(open('$TMP/dg_spawns.json'))['nodes']))")
 [ "$n" -eq 5 ] && echo "PASS  tool-call span excluded (5 nodes, not 6)" || { echo "FAIL  node count ($n)"; fail=1; }
 # the extracted tree feeds the REAL checker unchanged
-python3 "$C" --tree /tmp/dg_spawns.json --policy policy.json >/dev/null 2>&1
+python3 "$C" --tree "$TMP"/dg_spawns.json --policy policy.json >/dev/null 2>&1
 [ $? -eq 0 ] && echo "PASS  extracted tree audits within budget -> exit 0" || { echo "FAIL  extracted audit"; fail=1; }
-rm -f /tmp/dg_spawns.json
+rm -f "$TMP"/dg_spawns.json
+
+# red fixture, made on the fly: the same trace with its last line torn mid-write.
+# fails because: the torn line may be a spawn. A tree without it would pass the budget check for the
+# wrong reason, so the extractor writes no tree and exits 2 instead of skipping the line.
+cat spawns-trace.jsonl > "$TMP/torn.jsonl"
+printf '{"trace_id": "spawn-run", "kind": "step_comp' >> "$TMP/torn.jsonl"
+python3 "$X" "$TMP/torn.jsonl" --out "$TMP/spawns.json" >/dev/null 2>&1; code=$?
+[ $code -eq 2 ] && echo "PASS  torn trace line -> exit 2" || { echo "FAIL  torn trace (got $code, want 2)"; fail=1; }
+[ ! -e "$TMP/spawns.json" ] && echo "PASS  no tree written from a damaged trace" || { echo "FAIL  tree written from a damaged trace"; fail=1; }
 
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

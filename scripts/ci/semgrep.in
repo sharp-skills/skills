@@ -1,0 +1,7 @@
+# Semgrep for .github/workflows/code-safety.yml. Exact versions and checksums of it and everything it pulls in are in
+# semgrep-requirements.txt. Regenerate that file, never edit it:
+#   uv pip compile --upgrade --generate-hashes --only-binary :all: --python-version 3.12 \
+#     --python-platform x86_64-manylinux_2_35 --no-header --exclude-newer <a week ago, YYYY-MM-DD> \
+#     --override scripts/ci/semgrep-overrides.txt -o scripts/ci/semgrep-requirements.txt scripts/ci/semgrep.in
+# It is installed with --no-deps: the list is complete, and Semgrep's own request would refuse the overrides.
+semgrep==1.190.0

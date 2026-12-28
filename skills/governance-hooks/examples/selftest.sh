@@ -1,6 +1,8 @@
 #!/bin/sh
 # Self-test for governance-hooks: blocks, allows, override, hook adapter, drift.
 cd "$(dirname "$0")" || exit 2
+TMP=$(mktemp -d) || exit 2   # every temporary file of this self-test lives here
+trap 'rm -rf "$TMP"' EXIT
 G=../scripts/governance_check.py
 fail=0
 expect() { want=$1; label=$2; shift 2
@@ -27,12 +29,43 @@ printf 'not json' | python3 "$G" hook --config zones.json 2>/dev/null
 [ $? -eq 0 ] && echo "PASS  unparseable hook input fails open -> exit 0" || { echo "FAIL  fail-open"; fail=1; }
 
 # drift: snapshot, clean check, mutate, dirty check, restore
-python3 "$G" drift-snapshot --config zones.json --lock /tmp/gov-demo.lock.json >/dev/null 2>&1 || { echo "FAIL  snapshot"; fail=1; }
-expect 0 "drift clean after snapshot"    python3 "$G" drift-check --config zones.json --lock /tmp/gov-demo.lock.json
+python3 "$G" drift-snapshot --config zones.json --lock "$TMP"/gov-demo.lock.json >/dev/null 2>&1 || { echo "FAIL  snapshot"; fail=1; }
+expect 0 "drift clean after snapshot"    python3 "$G" drift-check --config zones.json --lock "$TMP"/gov-demo.lock.json
 echo '{"setting": 2}' > demo/config/app.json
-expect 2 "drift detected after edit"     python3 "$G" drift-check --config zones.json --lock /tmp/gov-demo.lock.json
+expect 2 "drift detected after edit"     python3 "$G" drift-check --config zones.json --lock "$TMP"/gov-demo.lock.json
 echo '{"setting": 1}' > demo/config/app.json
-rm -f /tmp/gov-demo.lock.json
+rm -f "$TMP"/gov-demo.lock.json
+
+# hook adapter: its own failure (a damaged rule, a bug) fails open, because a guard that blocks on its own
+# bug wedges every session. A config that is missing or is not a JSON object blocks: without rules nothing
+# is guarded, and that must not pass quietly.
+EDIT='{"tool_name":"Edit","tool_input":{"file_path":"config/registry.json"}}'
+printf 'not a config' > "$TMP/unreadable.json"
+printf '[1]' > "$TMP/not-an-object.json"
+printf '%s' '{"override_env":"\ud800"}' > "$TMP/bad-value.json"
+printf '%s' '{"no_touch":[5]}' > "$TMP/bad-rule.json"
+for c in bad-rule; do
+  printf '%s' "$EDIT" | python3 "$G" hook --config "$TMP/$c.json" 2>/dev/null
+  [ $? -eq 0 ] && echo "PASS  hook fails open on config: $c -> exit 0" || { echo "FAIL  hook must fail open on config: $c"; fail=1; }
+done
+# a damaged part must not cancel a block that a healthy rule calls for
+printf '%s' '{"no_touch":[{"path":"config/registry.json"}],"secret_globs":5}' > "$TMP/bad-other-list.json"
+printf '%s' '{"no_touch":[5,{"path":"config/registry.json"}]}' > "$TMP/bad-first-rule.json"
+printf '%s' '{"write_tools":["Edit"],"read_tools":7,"no_touch":[{"path":"config/registry.json"}]}' > "$TMP/bad-tools.json"
+for c in bad-value bad-other-list bad-first-rule bad-tools; do
+  printf '%s' "$EDIT" | python3 "$G" hook --config "$TMP/$c.json" 2>/dev/null
+  [ $? -eq 2 ] && echo "PASS  a damaged part does not cancel a block: $c -> exit 2" || { echo "FAIL  block lost: $c"; fail=1; }
+  printf '%s' '{"tool_name":"Edit","tool_input":{"file_path":"src/main.py"}}' | python3 "$G" hook --config "$TMP/$c.json" 2>/dev/null
+  [ $? -eq 0 ] && echo "PASS  ... and does not block other work: $c -> exit 0" || { echo "FAIL  harmless edit blocked: $c"; fail=1; }
+done
+for c in unreadable not-an-object no-such-file; do
+  printf '%s' "$EDIT" | python3 "$G" hook --config "$TMP/$c.json" 2>/dev/null
+  [ $? -eq 2 ] && echo "PASS  hook blocks without a usable config: $c -> exit 2" || { echo "FAIL  hook must block without a usable config: $c"; fail=1; }
+done
+out=$(printf '%s' "$EDIT" | python3 "$G" hook --config "$TMP/bad-value.json" 2>&1)
+[ -n "$out" ] && echo "PASS  failing open is announced on stderr" || { echo "FAIL  hook failed open without a word"; fail=1; }
+expect 2 "direct command fails closed on unreadable config" python3 "$G" no-touch src/main.py --config "$TMP/unreadable.json"
+expect 2 "direct command fails closed on damaged config"    python3 "$G" no-touch src/main.py --config "$TMP/bad-value.json"
 
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

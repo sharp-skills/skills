@@ -58,7 +58,7 @@ python3 .../delegation_check.py --tree spawns.json --policy policy.json --candid
 
 ## Verification checklist
 
-- [ ] `sh examples/selftest.sh` passes: audit (within budget → 0; depth/fan-out/cycle/total/dangling → 1; missing tree → 2) and admission (ALLOW → 0; DENY on depth/fan-out/total/unknown parent → 1; malformed candidate → 2).
+- [ ] `sh examples/selftest.sh` passes: audit (within budget → 0; depth/fan-out/cycle/total/dangling → 1; missing tree → 2) and admission (ALLOW → 0; DENY on depth/fan-out/total/unknown parent → 1; malformed candidate → 2) and the extractor (tree from a trace → 0; torn trace line → 2, no tree written).
 - [ ] `max_depth`, `max_fanout`, and `max_total` are all set — total especially.
 - [ ] The spawn path calls admission (`--candidate`) and honours a DENY, not just an after-the-fact audit.
 - [ ] Cycles and unresolved parents are treated as hard failures.
