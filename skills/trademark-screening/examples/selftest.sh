@@ -234,15 +234,18 @@ expect 2 "bad:  event the office does not have" "$PY" "$S/deadlines.py" --office
 expect 2 "bad:  will not overwrite an existing calendar" "$PY" "$S/deadlines.py" --office uk --event published=2027-12-31 --ics "$TMP/uk.ics"
 
 echo "== mark_image.py / silhouette.py (need a renderer)"
+# The JPG copy needs sips (macOS) or ImageMagick. Without either the PNG is still written and
+# mark_image.py says so with exit 3, so that is the right answer on such a machine.
+JPG=3; { command -v sips || command -v magick; } >/dev/null 2>&1 && JPG=0
 if "$PY" "$S/render.py" --which >/dev/null 2>&1; then
-  expect 0 "good: filing image from an SVG" "$PY" "$S/mark_image.py" "$HERE/mark.svg" --out "$TMP/filing"
+  expect $JPG "good: filing image from an SVG" "$PY" "$S/mark_image.py" "$HERE/mark.svg" --out "$TMP/filing"
   expect 0 "      PNG written" test -s "$TMP/filing/mark-on-white.png"
   expect 2 "bad:  white-only artwork gives a blank filing image" "$PY" "$S/mark_image.py" "$HERE/white-only.svg" --out "$TMP/filing2"
   expect 2 "bad:  XML entity declarations are refused" "$PY" "$S/mark_image.py" "$HERE/entity-bomb.svg" --out "$TMP/filing3"
   expect 2 "bad:  output folder that holds the input is refused" "$PY" "$S/mark_image.py" "$HERE/mark.svg" --out "$HERE"
   expect 1 "red:  mirrored copy of the mark is flagged as close" "$PY" "$S/silhouette.py" "$HERE/mark.svg" "$HERE/mark-mirrored.svg"
   expect 0 "good: a different mark is not flagged" "$PY" "$S/silhouette.py" "$HERE/mark.svg" "$HERE/other-mark.svg"
-  expect 0 "broken browser (simulated): mark_image.py falls through to the built-in renderer" env LOGO_BROWSER=/usr/bin/false "$PY" "$S/mark_image.py" "$HERE/mark.svg" --out "$TMP/filing-b"
+  expect $JPG "broken browser (simulated): mark_image.py falls through to the built-in renderer" env LOGO_BROWSER=/usr/bin/false "$PY" "$S/mark_image.py" "$HERE/mark.svg" --out "$TMP/filing-b"
   expect 0 "      PNG written" test -s "$TMP/filing-b/mark-on-white.png"
   expect 1 "broken browser (simulated): silhouette.py still flags the mirrored copy" env LOGO_BROWSER=/usr/bin/false "$PY" "$S/silhouette.py" "$HERE/mark.svg" "$HERE/mark-mirrored.svg"
   expect 3 "no renderer (simulated): mark_image.py exits 3" env LOGO_RENDERER=none "$PY" "$S/mark_image.py" "$HERE/mark.svg" --out "$TMP/filing-none"
