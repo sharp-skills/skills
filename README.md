@@ -55,7 +55,7 @@ Some skills are built as a set and audited together:
 
 | Skill | What it does |
 |---|---|
-| [trademark-screening](skills/trademark-screening/SKILL.md) | Checks whether a brand name or logo is already in use (web, app stores, company registers, domains, trade mark registers), says what could not be checked, and drafts UK, US, EU and Madrid filing packs. A screening, not legal advice. It opens many pages: in our tests one name check cost about $0.17 on Claude Haiku, $0.79 on Sonnet and $1.39 on Opus. |
+| [trademark-screening](skills/trademark-screening/SKILL.md) | Checks whether a brand name or logo is already in use (web, app stores, company registers, domains, trade mark registers), says what could not be checked, and drafts UK, US, EU and Madrid filing packs. A screening, not legal advice. It opens many pages: in our tests one name check cost about $0.16 on Claude Haiku, $0.80 on Sonnet and $1.35 on Opus. |
 
 It needs the whole folder:
 

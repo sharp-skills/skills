@@ -25,7 +25,7 @@ The US office advises checking the application status regularly and keeping the 
 ## Keeping the registration valid
 
 - **Use it as registered, for the registered goods.** UK: use in a form that does not alter the distinctive character still counts (s.46(2)). A redesign that changes the distinctive character of a registered logo may need a new application: raise this whenever a logo is refreshed.
-- Keep dated evidence of use from the start: invoices, packaging photos, web captures with the URL and date. The US declarations need a specimen each time.
+- Keep dated evidence of use from the start: invoices, packaging photos, web captures with the URL and date. A US declaration for a mark in use needs a specimen (out of use: `filing-us.md`).
 - Do not let the mark become the ordinary name of the product: use it as an adjective with the product name, and correct misuse. UK s.46(1)(c) makes a mark revocable if it becomes the common name through the owner's acts or inactivity.
 
 ## ™, ℠ and ®

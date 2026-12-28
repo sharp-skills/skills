@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Any agent. Searching needs web search, web fetch or a browser; without them the skill hands over a few exact queries and reports nothing as checked. Scripts need Python 3.9+.
 metadata:
   author: SharpSkills
-  version: "2.4.0"
+  version: "2.4.1"
   category: legal
   tags: "trademark, trade mark, clearance, brand name, logo search, USPTO, UKIPO, EUIPO, Madrid, filing"
   sources: "uspto.gov, gov.uk, legislation.gov.uk, euipo.europa.eu, eur-lex.europa.eu, wipo.int; facts checked 2026-12-28"
@@ -36,7 +36,7 @@ Find the row; deliver that and no more: no extra searches, no side findings. **A
 | Name or logo check | `assets/report-form.md`: required, headings and order kept | own-market namesakes · register hits with number, owner, status, classes · searches run · not checked, why |
 | Judge hits handed over | a verdict on them (one page) | deciding hit's live record and owner's live site opened, or "not opened" · what is shared, what differs · risk tier · next step |
 | Out-of-date hit | what changed, what it means (half a page) | what changed, when · what that removes, what not · what to check in the person's own register · keep or change |
-| Descriptive name; filing plan | steps, cheapest sensible first (one page) | usable but not ownable as it stands · a logo application protects the picture, not descriptive words in it · an owner domiciled outside the US needs a US-licensed attorney (Madrid: from the first refusal): never "file it yourself" · totals include later fees (US intent to use: statement of use) |
+| Descriptive name; filing plan | steps, cheapest sensible first (one page: no tables, no ledger or log file) | usable but hard to own as it stands · two or three distinctive candidates, none descriptive itself · UK: first class and further classes priced apart · a logo application protects the picture, not descriptive words in it · an owner domiciled outside the US needs a US-licensed attorney (Madrid: from the first refusal): never "file it yourself" · totals include later fees (US intent to use: statement of use) |
 | "Just confirm it", in a hurry | safe today, and not yet (a few lines) | never "clear" · what was opened now · ® only with a registration shown |
 | Cost or deadline | figures, no searching (short) | each fee with the office's URL and date read · whole-route total, later fees included · the attorney rule · professional fees as a labelled estimate · a deadline: quoted from its page opened now, or "not read" |
 | Filing pack | the pack, offices named only | mark as filed · goods · basis (US: use, intent, home registration §44(e) or Madrid: `references/filing-us.md`) · who signs and files · fees and dates re-checked today |

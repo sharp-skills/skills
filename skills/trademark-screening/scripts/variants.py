@@ -71,9 +71,9 @@ def check_log(path):
             problems.append("%s: status %r is not one of: %s" % (where, r["status"], ", ".join(STATUSES)))
             continue
         by_status[st] = by_status.get(st, 0) + 1
-        src = per_source.setdefault(r["source"], {"run": 0, "other": 0, "total": 0, "opened": 0})
+        src = per_source.setdefault(r["source"], {"run": 0, "cut": 0, "other": 0, "total": 0, "opened": 0})
         if st in ("run", "cut off"):
-            src["run"] += 1
+            src["run" if st == "run" else "cut"] += 1
             if not re.match(r"^\d{4}-\d{2}-\d{2}", (r["date_run"] or "").strip()):
                 problems.append("%s: status %r needs date_run (YYYY-MM-DD)" % (where, st))
             if not num(tot):
@@ -98,13 +98,17 @@ def check_log(path):
     lines = ["Queries: %d in the log; %s." % (len(rows), "; ".join("%d %s" % (by_status[k], k)
                                                                      for k in STATUSES if k in by_status))]
     for name, v in per_source.items():
+        cut = "; %d CUT OFF before the end: name each under 'Not checked'" % v["cut"] if v["cut"] else ""
         if v["run"]:
-            lines.append("%s: %d run, %d results returned, %d opened%s." % (
+            lines.append("%s: %d run, %d results returned, %d opened%s%s." % (
                 name, v["run"], v["total"], v["opened"],
-                "; %d not completed" % v["other"] if v["other"] else ""))
+                "; %d not completed" % v["other"] if v["other"] else "", cut))
+        elif v["cut"]:
+            lines.append("%s: NOT CHECKED, no query was completed (%d results seen, %d opened%s)." % (
+                name, v["total"], v["opened"], cut))
         else:
             lines.append("%s: NOT CHECKED (%d queries not run, failed or refused)." % (name, v["other"]))
-    if not by_status.get("run") and not by_status.get("cut off"):
+    if not by_status.get("run"):
         lines.append("No register was searched. Title the report 'analysis only: no register searched'.")
     return problems, lines
 
@@ -334,10 +338,12 @@ def main():
         buf = io.StringIO(newline="")
         wr = csv.writer(buf)
         wr.writerow(COLUMNS)
-        for label, q in queries:
+        for label, q in queries if "us" in countries else []:
             wr.writerow(["", "USPTO trademark search", q, label, "", "", "not run", ""])
+        registers = [src for c, src in (("uk", "UK IPO search"), ("eu", "TMview"), ("intl", "WIPO Global Brand Database"),
+                                        ("intl", "Madrid Monitor")) if c in countries]
         for v in plain:
-            for src in ("web search", "app stores", "UK IPO search", "TMview"):
+            for src in ["web search", "app stores"] + registers:
                 wr.writerow(["", src, v, "", "", "", "not run", ""])
         path = write_new(path, buf.getvalue())
         print("wrote %s (every row starts as 'not run'; statuses: %s)" % (path, ", ".join(STATUSES)))

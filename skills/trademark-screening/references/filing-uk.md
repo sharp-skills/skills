@@ -20,10 +20,10 @@ Source: https://www.gov.uk/guidance/how-to-classify-trade-marks
 
 - 45 Nice classes: goods 1-34, services 35-45. Choose at least one class and, within it, specific terms. Use the IPO's "search UK trade mark classes" service for accepted terms.
 - Protection covers only the classes and terms chosen. **Nothing can be added after the application is sent**; a later expansion needs a new application and a second set of renewal fees.
-- The fee is per class, not per term.
+- The fee grows with the number of classes, not of terms, and **the first class costs more than each further one** (section 4): never quote one price "per class".
 - List only what the mark is used for now or will be soon. Unused goods invite challenge: a registration can be revoked for lack of genuine use (Trade Marks Act 1994 s.46, https://www.legislation.gov.uk/ukpga/1994/26/section/46: read the period there).
 - A narrower, more specific list is less likely to be opposed.
-- The class must fit the real use (the page's example: alcohol for chemical use is class 1, alcoholic drinks class 33). Selling other people's goods in a shop is a class 35 retail service, not the goods class.
+- The class must fit the real use (the office's example: "class 1 covers alcohol used in chemicals", "class 33 covers alcoholic beverages (except beers)", https://www.gov.uk/guidance/how-to-classify-trade-marks, updated 1 April 2026, read 2026-12-28; so look each product up in the class search, beer included, never place it by analogy). Selling other people's goods in a shop is a class 35 retail service, not the goods class.
 
 ## 4. Fees (from 1 April 2026)
 

@@ -124,6 +124,11 @@ if [ "$MODE" != semgrep ]; then
   printf 'python3 ../scripts/mode.py good.json || exit 1\nMODE=1 python3 ../scripts/mode.py good.json\n' >>"$R/skills/demo/examples/selftest.sh"
   want 1 "demo/mode.py: .*Error" "a crash only in a call that differs by an environment variable" fuzz "$R"
 
+  R=$T/outside; skill "$R" demo
+  script "$R" demo crash.py 'import json, sys; json.load(open(sys.argv[1], "rb"))'
+  printf 'D=$(pwd); G=$(mktemp -d) || exit 2\n(cd "$G" && python3 "$D/../scripts/crash.py" "$D/good.json"); code=$?\nrm -rf "$G"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
+  want 1 "demo/crash.py: .* in examples/good.json" "a call made from a folder outside the skill is repeated too" fuzz "$R"
+
   R=$T/tempfile; skill "$R" demo
   script "$R" demo crash.py 'import json, sys; json.load(open(sys.argv[1], "rb"))'
   printf 'G=$(mktemp) || exit 2\nprintf "{}" >"$G"\npython3 ../scripts/crash.py "$G"; code=$?\nrm -f "$G"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"

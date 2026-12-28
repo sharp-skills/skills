@@ -39,7 +39,7 @@ Ways the UK figure grows: +£60 for each series mark from the third to the sixth
 | Proof of use at filing | Not asked | Specimen required for a use-based application; mock-ups refused |
 | First upkeep | Renewal: £245 + £60 per extra class | First declaration of use: $325 per class |
 | Next upkeep | Renewal again | Declaration and renewal: $650 per class, repeated |
-| Vulnerable for non-use | Yes, after a period without genuine use | Declarations of use must be filed, each with a specimen |
+| Vulnerable for non-use | Yes, after a period without genuine use | Declarations of use must be filed (a specimen, or the excusable-nonuse route) |
 
 Official cost for one class up to and including the first renewal, nothing going wrong and filed on time: UK £205 + £245 at renewal = **£450**. US, already in use: $350 + $325 + $650 = **$1,325**; US, intent to use with no extension: $500 + $325 + $650 = **$1,475**. Two classes: UK £265 + £305 = **£570**; US in use $700 + $650 + $1,300 = **$2,650**.
 

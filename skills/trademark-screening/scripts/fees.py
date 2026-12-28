@@ -129,7 +129,10 @@ def main():
     if a.uk_right_start and a.uk_paper:
         ap.error("choose one of --uk-right-start and --uk-paper")
     print("Official fees for %d class(es). Estimate only; confirm on the office's fee page before paying." % n)
+    print("For the person: the fee lines, the TOTAL and the source link of the offices they asked about. "
+          "The notes under each total are for you: pass on only what applies to them.")
     show("UK (UK IPO)", "GBP", uk(n, a.uk_right_start, a.uk_series, a.uk_paper), UK_URL + " and " + UK_FEES_URL,
+         "The first class costs more than each further one: never quote one price per class. "
          "Renewal: GBP %d + GBP %d per extra class; GBP 60 more if renewed late. Restoring a lapsed mark "
          "(form TM13): GBP 125 on top of the renewal fee. When each is due: https://www.gov.uk/renew-your-trade-mark"
          % (UK["renewal"], UK["renewal_extra"])

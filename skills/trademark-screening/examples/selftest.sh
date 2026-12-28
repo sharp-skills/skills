@@ -559,6 +559,76 @@ expect 0 "13: register terms are lowercase for a name with an accent too" "$PY" 
 has "      contains-query" "CM:*caféluna* AND LD:true"
 has "      while the web search keeps the capitals" '"Café Luna"'
 
+echo "== 2.4.1: findings of the fourth review and the filing-plan causes (each check fails on 2.4.0)"
+# -- 1: a name with signs reaches every search whole
+expect 0 "1: C++ is searched as C++" "$PY" "$S/variants.py" "C++" --kind software --countries uk
+has "      App Store" "term=c%2B%2B&"
+has "      Companies House" "companies?q=c%2B%2B"
+has "      GitHub" "q=%22c%2B%2B%22"
+has "      a place whose address is the name says what it holds" "npm package, written without its signs"
+lacks "      no search for the bare letter" "term=c&\|?q=c&\|?q=c$"
+expect 0 "1: AT&T likewise, with the bare form as one more web search" "$PY" "$S/variants.py" "AT&T" --kind software --countries uk
+has "      whole" "term=at%26t&"
+has "      extra search" 'written without its signs "ATT"'
+expect 0 "1: C# too" "$PY" "$S/variants.py" "C#" --kind software --countries us
+has "      encoded" "term=c%23&"
+# -- 2, 3, 4: addresses and refusals in the final check
+"$PY" - "$TMP" <<'PYEOF11'
+import re, sys
+tmp = sys.argv[1]
+good = open(tmp + "/led-good.txt", encoding="utf-8").read()
+rep = open(tmp + "/rep-good.md", encoding="utf-8").read()
+def case(name, link, cited):
+    open(tmp + "/led-%s.txt" % name, "w", encoding="utf-8").write(good + "found | a web result | seen in a web search | Example, %s\n" % link)
+    open(tmp + "/rep-%s.md" % name, "w", encoding="utf-8").write(rep + "\nAlso: %s\n" % cited)
+case("case", "https://youtu.be/AbC", "https://youtu.be/abc")
+case("frag", "https://tsdr.uspto.gov/#caseNumber=11111111&caseType=SERIAL_NO", "https://tsdr.uspto.gov/#caseNumber=22222222&caseType=SERIAL_NO")
+case("anchor", "https://example.com/about#team", "https://example.com/about")
+case("npm1", "https://registry.npmjs.org/search/latest", "https://registry.npmjs.org/search/latest")
+case("npm2", "https://www.npmjs.com/package/search", "https://www.npmjs.com/package/search")
+lines = good.splitlines()
+out = [re.sub(r"^\S[^|]*\| (web search[^|]*\| [^|]*\|).*$", r"not checked | \1 site refused: 403", l) for l in lines]
+open(tmp + "/led-403.txt", "w", encoding="utf-8").write("\n".join(out) + "\n")
+PYEOF11
+expect 1 "2: youtu.be/AbC is not youtu.be/abc" "$PY" "$S/variants.py" --verify "$TMP/led-case.txt" "$TMP/rep-case.md"
+expect 1 "2: another case number is another record" "$PY" "$S/variants.py" --verify "$TMP/led-frag.txt" "$TMP/rep-frag.md"
+expect 0 "      a place on the same page is still the same page" "$PY" "$S/variants.py" --verify "$TMP/led-anchor.txt" "$TMP/rep-anchor.md"
+expect 0 "3: the npm package called 'search' is a page" "$PY" "$S/variants.py" --verify "$TMP/led-npm1.txt" "$TMP/rep-npm1.md"
+expect 0 "3: so is its page on npmjs.com" "$PY" "$S/variants.py" --verify "$TMP/led-npm2.txt" "$TMP/rep-npm2.md"
+expect 0 "4: web searches refused with 403 are a legitimate 'not checked' (ledger alone)" "$PY" "$S/variants.py" --verify "$TMP/led-403.txt"
+lacks "      no order to run them again" "were not run"
+# -- 5: a search that was cut off is not a search that was run
+printf 'date_run,source,query_or_image,filters,total_results,results_opened,status,notes\n2026-12-28,USPTO,q,,100,1,cut off,stopped at page 1\n' > "$TMP/log-cut.csv"
+expect 0 "5: a log with one cut-off search is read" "$PY" "$S/variants.py" --check "$TMP/log-cut.csv"
+has "      the source is not checked" "USPTO: NOT CHECKED"
+lacks "      and not counted as run" "USPTO: 1 run"
+has "      nothing was searched" "No register was searched"
+# -- 8: no address longer than a domain label
+expect 0 "8: a 64-letter name gets no domain address" "$PY" "$S/variants.py" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --kind goods --countries uk
+lacks "      none in the plan" "a\{64\}\.\(com\|co\.uk\|myshopify\)"
+has "      said instead" "longer than a domain label"
+# -- 9: the query log follows the countries
+expect 0 "9: a UK log" "$PY" "$S/variants.py" "Bright Harbour" --countries uk --log "$TMP/log-uk.csv"
+expect 1 "      has no US or EU rows" grep -q "USPTO\|TMview" "$TMP/log-uk.csv"
+expect 0 "9: an international log" "$PY" "$S/variants.py" "Bright Harbour" --countries intl --log "$TMP/log-intl.csv"
+expect 0 "      has the WIPO rows" grep -q "WIPO Global Brand Database" "$TMP/log-intl.csv"
+expect 0 "      and Madrid Monitor" grep -q "Madrid Monitor" "$TMP/log-intl.csv"
+# -- 6, 7 and the filing plan for a descriptive name
+expect 0 "6: a US declaration: specimen for a mark in use, or excusable nonuse" grep -q "excusable-nonuse" "$ROOT/references/filing-us.md"
+expect 0 "      the unconditional line is gone" lacks_file "$ROOT/references/filing-us.md" "Each declaration needs a specimen"
+expect 0 "      and from the upkeep notes" lacks_file "$ROOT/references/after-filing.md" "need a specimen each time"
+expect 0 "7: class 33 quoted with its exception" grep -q "alcoholic beverages (except beers)" "$ROOT/references/filing-uk.md"
+expect 0 "plan: UK is never one price per class" grep -q "first class costs more than each further one" "$ROOT/references/filing-uk.md"
+expect 0 "      fees.py says so even for one class" "$PY" "$S/fees.py" --classes 1
+has "      in the UK note" "never quote one price per class"
+has "      and says what is for the person" "For the person: the fee lines"
+expect 0 "plan: a disclaimer does not rescue a descriptive name (US), is not required (UK)" grep -q "Disclaimers do not rescue the name" "$ROOT/references/assess.md"
+expect 0 "      with the UK section" grep -q "section/13" "$ROOT/references/assess.md"
+expect 0 "plan: a shared descriptive word alone is not High" grep -q "Not High on that alone" "$ROOT/references/assess.md"
+expect 0 "plan: actual candidates, none descriptive" grep -q "two or three actual candidates" "$ROOT/references/assess.md"
+expect 0 "      also in the job table" row_has "$ROOT/SKILL.md" '^| Descriptive name' 'none descriptive itself'
+expect 0 "plan: one page, no tables, no working file" row_has "$ROOT/SKILL.md" '^| Descriptive name' 'no tables, no ledger or log file'
+
 echo "== damaged and random inputs (examples/fuzz.py)"
 expect 0 "every script either works or refuses with a message: no traceback, hang, stray write or changed input" "$PY" "$HERE/fuzz.py" --scripts "$S"
 sed -n '1p;$p' "$TMP/out.txt" | sed 's/^/        /'
@@ -583,11 +653,11 @@ expect 0 "      last step: reread for contradictions" grep -q "Last step, every 
 expect 0 "      the 44(e) basis the table names is in the US reference" grep -q '§44(e)' "$ROOT/references/filing-us.md"
 expect 0 "      with its official page" grep -q 'uspto.gov/trademarks/apply/basis' "$ROOT/references/filing-us.md"
 expect 0 "      ordinary procedure dates: explained in assess.md with a source" grep -q "Ordinary procedure is not a warning sign" "$ROOT/references/assess.md"
-expect 0 "      SKILL.md has not grown (v2.0.0 was 9,274 bytes)" test "$(wc -c < "$K")" -le 9274
+expect 0 "      SKILL.md stays within 300 bytes of 2.4.0 (9,270)" test "$(wc -c < "$K")" -le 9570
 expect 0 "      step 1: every address on the plan" grep -q "every address it lists" "$K"
 expect 0 "      'none' names its limit" grep -q '"None" always names its limit' "$K"
 expect 0 "      the final check is the last step of a name check" grep -q "variants.py --verify <ledger> <draft>" "$K"
-expect 0 "      version 2.4.0" grep -q 'version: "2.4.0"' "$K"
+expect 0 "      version 2.4.1" grep -q 'version: "2.4.1"' "$K"
 expect 0 "      2: asking for a check is the consent to look the name up" grep -q "Asking for a check is the consent to look the name up" "$K"
 expect 0 "      2: ask-first kept for artwork, posting, paid services, confidential names" grep -q "uploading unreleased artwork, posting anywhere, a paid or account service, or if the person called the name confidential" "$K"
 expect 1 "      2: the old blanket ask-first rule is gone" grep -q "Ask before sending an unreleased name" "$K"

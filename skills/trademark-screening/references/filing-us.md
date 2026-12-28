@@ -115,7 +115,7 @@ Source: https://www.uspto.gov/trademarks/maintain/keeping-your-registration-aliv
 
 **Registered through Madrid (Section 66(a))? This table is not yours.** File **Section 71** declarations at the USPTO instead ($325 per class, +$100 in the grace period); there is no Section 9 renewal at the USPTO: the international registration is renewed with WIPO, on its own date (https://www.uspto.gov/ip-policy/international-protection/madrid-protocol/inbound-post-registration).
 
-Miss the grace period and the registration is cancelled or expires. Each declaration needs a specimen of current use. Incontestability has its own conditions (same page).
+Miss the grace period and the registration is cancelled or expires. A declaration for a mark in use needs a specimen; for a mark out of use because of special circumstances the form has an excusable-nonuse route instead, with the facts the office lists (https://www.uspto.gov/trademarks/maintain/forms-file/definitions-maintaining-trademark, updated 1 Nov 2026, read 2026-12-28). Incontestability has its own conditions (same page).
 
 ## 8. ™, ℠ and ®
 

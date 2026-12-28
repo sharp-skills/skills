@@ -271,6 +271,11 @@ def plan(name, kind=None, what="", countries=(), stores=None):
     typed_split = any(m.start() > 0 and m.end() < len(name) and is_word_char(name[m.start() - 1]) and is_word_char(name[m.end()])
                       for m in re.finditer(r"[\s_-]+", name))     # written as two words (space, hyphen, underscore)
     typed = split if typed_split else joined
+    # A name with signs in it (C++, AT&T, C#) goes to every search whole; the form without them
+    # is only one more web search, and the places whose address is the name say what they hold.
+    signs = any(not (is_word_char(c) or c in " -_") for c in name)
+    whole = (name.lower() if plain_ascii(name) else name) if signs else None
+    bare_tag = ", written without its signs" if signs else ""
     kind = kind or guess_kind(what) or "general"
     ccs, osm_ccs, _ = stores_for(countries, stores)
     q = lambda s: quote(s, safe="")
@@ -284,11 +289,13 @@ def plan(name, kind=None, what="", countries=(), stores=None):
         label, url, none = P[key]
         if form:
             label += ", other spelling"
-        j = host or q(joined)
-        h = host or ("-".join(q(w) for w in words) if typed_split else q(joined))
-        f = {"j": j, "s": q(form or typed).replace("%20", "+"), "h": h,
-             "b": q(joined) + ("+OR+%22" + "+".join(q(w) for w in words) + "%22" if multi else ""),
-             "r": q(joined) + ("+OR+" + "-".join(q(w) for w in words) if multi else ""),
+        j = host or q(whole or joined)
+        h = host or (q(whole) if whole else "-".join(q(w) for w in words) if typed_split else q(joined))
+        f = {"j": j, "s": q(whole or form or typed).replace("%20", "+"), "h": h,
+             "b": "%22" + q(whole) + "%22" if whole else
+                  q(joined) + ("+OR+%22" + "+".join(q(w) for w in words) + "%22" if multi else ""),
+             "r": "%22" + q(whole) + "%22" if whole else
+                  q(joined) + ("+OR+" + "-".join(q(w) for w in words) if multi else ""),
              "cc": cc or "", "CC": (cc or "").upper(),
              "CCL": (cc or "").upper(), "osmcc": "&countrycodes=" + cc if cc else ""}
         add(re.sub(r"\s+", " ", label.format(**f)).strip() + tag, url.format(**f), none)
@@ -297,13 +304,21 @@ def plan(name, kind=None, what="", countries=(), stores=None):
         """A place whose address is the name itself: Latin letters only, so use the Latin spelling."""
         if lat is None:
             return False
-        fill(key, host=("-".join(lat) if typed_split and key in ("npm", "pypi") else "".join(lat)),
-             tag="" if plain else ", written without accents")
+        host = "-".join(lat) if typed_split and key in ("npm", "pypi") else "".join(lat)
+        if len(host) > 63 and key not in ("npm", "pypi"):
+            return too_long(key)
+        fill(key, host=host, tag=bare_tag if plain else ", written without accents")
+        return True
+
+    def too_long(key):
+        add(P[key][0], "-", "", "not checked", "the name is longer than a domain label can be (63 characters)")
         return True
 
     def domain(key):
-        if lat is not None:
-            fill(key, host="".join(lat), tag="" if plain else ", written without accents")
+        if lat is not None and len("".join(lat)) > 63:
+            too_long(key)
+        elif lat is not None:
+            fill(key, host="".join(lat), tag=bare_tag if plain else ", written without accents")
         if not plain:
             own = idn(joined)
             if own:
@@ -321,6 +336,10 @@ def plan(name, kind=None, what="", countries=(), stores=None):
         bare = "".join(c for c in unicodedata.normalize("NFKD", "".join(FOLD.get(c, c) for c in shown))
                        if not unicodedata.combining(c))
         add("web search, written without accents", '"%s"' % bare, wnone)
+    if signs:
+        bare = re.sub(r"\s+", " ", "".join(c for c in shown if is_word_char(c) or c in " -_")).strip()
+        if len(joined) > 2:
+            add("web search, written without its signs", '"%s"' % bare, wnone)
     add("web search, name + what it is", '"%s" %s' % (shown, what.strip() or "<what it is>"), wnone)
     keys = list(CORE[kind])
     toks = set(re.findall(r"[a-z-]+", (what or "").lower()))
@@ -350,14 +369,16 @@ def plan(name, kind=None, what="", countries=(), stores=None):
     if "uk" in countries:
         domain("rdap_uk")
     site = "".join(lat) if lat is not None else idn(joined)
-    if site:
-        fill("site", host=site, tag="" if plain else (", written without accents" if lat is not None else ""))
+    if site and len(site) > 63:
+        too_long("site")
+    elif site:
+        fill("site", host=site, tag=bare_tag if plain else (", written without accents" if lat is not None else ""))
     if left_out:
         add("places whose addresses take Latin letters only (%s)" % ", ".join(left_out), "-", "", "not checked",
             "the name has no Latin spelling here: give the Latin spelling the person uses and run the plan for it too")
     handle = "".join(lat) if lat is not None else q(joined)
     for label, url in PERSON[kind]:
-        add(label, url.format(j=handle, s=q(typed).replace("%20", "+")), "", "not checked", REFUSES)
+        add(label, url.format(j=handle, s=q(whole or typed).replace("%20", "+")), "", "not checked", REFUSES)
     return kind, rows
 
 
@@ -411,8 +432,10 @@ SEARCH_KEYS = ("q", "term", "query", "search", "keywords", "search_query", "s", 
 
 
 def address(u):
-    """An address taken apart: (site, path, the parameters that matter). Two links are the same page
-    only if all three are equal; nothing is compared as a piece of text."""
+    """An address taken apart: (site, path, the parameters that matter, the fragment if it names a
+    thing). Two links are the same page only if all four are equal. The path keeps its capitals
+    (youtu.be/AbC is not youtu.be/abc); a fragment counts when it carries a value or a route
+    (#caseNumber=..., #/package), not when it is a place on the page."""
     try:
         p = urlsplit(u.strip().rstrip(".,;:!?)*"))
         host = (p.hostname or "").lower()
@@ -423,18 +446,21 @@ def address(u):
     host = host[4:] if host.startswith("www.") else host
     query = tuple(sorted((k.lower(), v) for k, v in parse_qsl(p.query, keep_blank_values=True)
                          if not TRACKING.match(k.lower())))
-    return host, p.path.rstrip("/").lower(), query
+    frag = p.fragment if re.search(r"[=/]", p.fragment) and not p.fragment.startswith(":~:") else ""
+    return host, p.path.rstrip("/"), query, frag
 
 
 def is_search(u):
-    """True for an address that is a search or a query, not the page of one thing: a path step that is
-    'search' (or search.json), or a search parameter. 'searchlight.com' and '/searchkit' are not."""
+    """True for an address that asks a question, not the page of one thing: a search parameter, or a
+    path step 'search' together with parameters. A package or a site that is merely called 'search'
+    (registry.npmjs.org/search/latest, searchlight.com) is a page."""
     a = address(u) if u.lower().startswith("http") else None
     if a is None:
         return True
-    steps = [seg.split(".")[0] for seg in a[1].split("/")]
-    return "search" in steps or any(k in SEARCH_KEYS or "search" in k or
-                                    (k == "action" and ("search" in v.lower() or "query" in v.lower())) for k, v in a[2])
+    steps = [seg.split(".")[0].lower() for seg in a[1].split("/")]
+    return ("search" in steps and bool(a[2])) or any(
+        k in SEARCH_KEYS or "search" in k or (k == "action" and ("search" in v.lower() or "query" in v.lower()))
+        for k, v in a[2])
 
 
 def report_addresses(report):
@@ -560,13 +586,15 @@ def verify(ledger_path, report_path=None):
                         "browser tool for the addresses, never curl), then write found, none or not checked + why:\n%s"
                         % (len(blank), "\n".join("      %s  %s" % (r["place"], r["address"]) for r in blank)))
     if not no_tools:
-        web_undone = [r for r in rows if is_web(r) and r["outcome"] == "not checked" and not DENIED_RE.search(r["seen"])]
+        web_undone = [r for r in rows if is_web(r) and r["outcome"] == "not checked"
+                      and not DENIED_RE.search(r["seen"]) and not SITE_REFUSED_RE.search(r["seen"])]
         if web_undone:
             problems.append("the web searches were not run, so nothing was looked for. Looking the name up is what the "
                             "person asked for: no further consent is needed. Run now with the web-search tool:\n%s\n"
                             "      A real refusal is a legitimate outcome and passes: if the person said no or called the "
-                            "name confidential, or a hook or permission denied the search, or there is no web-search "
-                            "tool, write exactly that as the reason ('the person declined: <their words>', 'denied by "
+                            "name confidential, or a hook or permission denied the search, or the search service itself "
+                            "refused (403, 429, robot check: do not retry), or there is no web-search "
+                            "tool, write exactly that as the reason ('site refused: 403', 'the person declined: <their words>', 'denied by "
                             "permission: <the message>', 'no web-search tool in this session'). Never write it if it "
                             "did not happen.\n"
                             "      (only if this session has no web-search and no page-fetch tool at all, add the "
