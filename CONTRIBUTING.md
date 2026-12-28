@@ -32,12 +32,15 @@ A skill is **real** when:
 Scripts are checked like any other code. Every pull request, and every push to `main`, runs two checks
 (`.github/workflows/code-safety.yml`):
 
-- `sh scripts/ci/semgrep_check.sh` scans every program file in the repository with Semgrep. A file the scan
-  skipped fails the check just like a finding does.
+- `sh scripts/ci/semgrep_check.sh` scans the Python, shell, JavaScript, TypeScript and YAML files with Semgrep.
+  A file of these kinds that the scan skipped fails the check, and so does a file of a kind it does not know.
 - `python3 scripts/ci/fuzz_skills.py` repeats every call your `examples/selftest.sh` makes to the skill's scripts,
-  with the same arguments, standard input and temporary files, and damages the inputs one at a time. A script may
+  with the same arguments, environment, standard input and temporary files, and damages the inputs one at a time. A script may
   refuse such input with its own message and a non-zero exit code. What fails the check: a Python traceback, a
   hang, and exit 0 on a JSON or JSON-lines input that can no longer be parsed.
+
+Neither check proves that a script is right: a wrong verdict on input that is valid but odd, or on free text, goes
+unnoticed, and so does a branch that the self-test never takes.
 
 Every file under `scripts/` has to be exercised this way, so a skill with scripts needs a self-test that runs each
 of them on a file or on standard input. The few exceptions are listed, each with its reason, in

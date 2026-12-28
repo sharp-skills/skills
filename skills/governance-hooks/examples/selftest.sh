@@ -44,9 +44,19 @@ printf 'not a config' > "$TMP/unreadable.json"
 printf '[1]' > "$TMP/not-an-object.json"
 printf '%s' '{"override_env":"\ud800"}' > "$TMP/bad-value.json"
 printf '%s' '{"no_touch":[5]}' > "$TMP/bad-rule.json"
-for c in bad-value bad-rule; do
+for c in bad-rule; do
   printf '%s' "$EDIT" | python3 "$G" hook --config "$TMP/$c.json" 2>/dev/null
   [ $? -eq 0 ] && echo "PASS  hook fails open on config: $c -> exit 0" || { echo "FAIL  hook must fail open on config: $c"; fail=1; }
+done
+# a damaged part must not cancel a block that a healthy rule calls for
+printf '%s' '{"no_touch":[{"path":"config/registry.json"}],"secret_globs":5}' > "$TMP/bad-other-list.json"
+printf '%s' '{"no_touch":[5,{"path":"config/registry.json"}]}' > "$TMP/bad-first-rule.json"
+printf '%s' '{"write_tools":["Edit"],"read_tools":7,"no_touch":[{"path":"config/registry.json"}]}' > "$TMP/bad-tools.json"
+for c in bad-value bad-other-list bad-first-rule bad-tools; do
+  printf '%s' "$EDIT" | python3 "$G" hook --config "$TMP/$c.json" 2>/dev/null
+  [ $? -eq 2 ] && echo "PASS  a damaged part does not cancel a block: $c -> exit 2" || { echo "FAIL  block lost: $c"; fail=1; }
+  printf '%s' '{"tool_name":"Edit","tool_input":{"file_path":"src/main.py"}}' | python3 "$G" hook --config "$TMP/$c.json" 2>/dev/null
+  [ $? -eq 0 ] && echo "PASS  ... and does not block other work: $c -> exit 0" || { echo "FAIL  harmless edit blocked: $c"; fail=1; }
 done
 for c in unreadable not-an-object no-such-file; do
   printf '%s' "$EDIT" | python3 "$G" hook --config "$TMP/$c.json" 2>/dev/null

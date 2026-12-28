@@ -89,15 +89,19 @@ def load_trace(traces_dir: Path, trace_id: str) -> tuple[list[dict] | None, Path
         return None, path
 
     events: list[dict] = []
-    with open(path, encoding="utf-8") as fh:
+    with open(path, encoding="utf-8", errors="replace") as fh:
         for lineno, raw in enumerate(fh, 1):
             raw = raw.strip()
             if not raw:
                 continue
             try:
-                events.append(json.loads(raw))
-            except json.JSONDecodeError as exc:
+                event = json.loads(raw)
+                if not isinstance(event, dict):
+                    raise ValueError("not a JSON object")
+            except (ValueError, RecursionError) as exc:
                 print(f"  [warn] line {lineno} malformed JSON: {exc}", file=sys.stderr)
+            else:
+                events.append(event)
     return events, path
 
 

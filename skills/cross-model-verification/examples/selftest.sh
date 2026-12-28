@@ -24,6 +24,12 @@ out=$(python3 "$V" handoff.good.json --spec handoff-spec.json --upstream bluepri
 out=$(python3 "$V" handoff.good.json --spec handoff-spec.json --upstream blueprint.json --verifier-cmd "python3 fake_verifier_malformed.py" 2>&1); code=$?
 [ $code -eq 0 ] && echo "$out" | grep -q "control arm" && echo "PASS  malformed verdict fails SOFT -> exit 0 with note" || { echo "FAIL  malformed verdict (got $code)"; fail=1; }
 
+# an empty or falsy verdict is not "ran and found nothing"
+for verdict in '{}' '{"gaps":false,"contradictions":0}'; do
+  out=$(python3 "$V" handoff.good.json --spec handoff-spec.json --upstream blueprint.json --verifier-cmd "python3 fake_verifier_malformed.py '$verdict'" 2>&1); code=$?
+  [ $code -eq 0 ] && echo "$out" | grep -q "control arm" && echo "PASS  not taken for a clean verdict: $verdict" || { echo "FAIL  taken for a clean verdict: $verdict (got $code)"; fail=1; }
+done
+
 python3 "$V" no-such.json --spec handoff-spec.json >/dev/null 2>&1
 [ $? -eq 2 ] && echo "PASS  missing input fails loudly -> exit 2" || { echo "FAIL  input error"; fail=1; }
 

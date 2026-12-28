@@ -114,6 +114,16 @@ if [ "$MODE" != semgrep ]; then
   echo 'printf "{}" | python3 ../scripts/crash.py' >>"$R/skills/demo/examples/selftest.sh"
   want 1 "demo/crash.py: .* in stdin" "a script that crashes only on damaged standard input" fuzz "$R"
 
+  R=$T/unread; skill "$R" demo
+  script "$R" demo deaf.py 'print("ok")'
+  echo 'printf hello | python3 ../scripts/deaf.py' >>"$R/skills/demo/examples/selftest.sh"
+  want 2 "demo/scripts/deaf.py: it reads no file and no standard input" "standard input that the script never reads" fuzz "$R"
+
+  R=$T/environment; skill "$R" demo
+  script "$R" demo mode.py 'import json, os, sys; f = open(sys.argv[1], "rb").read(); os.environ.get("MODE") and json.loads(f)'
+  printf 'python3 ../scripts/mode.py good.json || exit 1\nMODE=1 python3 ../scripts/mode.py good.json\n' >>"$R/skills/demo/examples/selftest.sh"
+  want 1 "demo/mode.py: .*Error" "a crash only in a call that differs by an environment variable" fuzz "$R"
+
   R=$T/tempfile; skill "$R" demo
   script "$R" demo crash.py 'import json, sys; json.load(open(sys.argv[1], "rb"))'
   printf 'G=$(mktemp) || exit 2\nprintf "{}" >"$G"\npython3 ../scripts/crash.py "$G"; code=$?\nrm -f "$G"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
@@ -167,6 +177,9 @@ if [ "$MODE" != fuzz ]; then
     want 1 "hidden/x.py:2" "a dangerous line" sh "$HERE/semgrep_check.sh" "$R"
 
     R=$T/sg-nogit; mkdir "$R"; printf 'print(1)\n' >"$R/a.py"
+    RB=$T/sg-ruby; repo "$RB"; echo 'puts 1' >"$RB/check.rb"; git -C "$RB" add -A
+    want 2 "  check.rb" "a language the rules do not cover" sh "$HERE/semgrep_check.sh" "$RB"
+
     want 2 "Not a git checkout" "a folder that is not a git checkout" env GIT_CEILING_DIRECTORIES="$T" sh "$HERE/semgrep_check.sh" "$R"
 
     want 2 "Semgrep itself failed" "a Semgrep that cannot run" env SEMGREP=/nonexistent/semgrep sh "$HERE/semgrep_check.sh" "$T/sg-clean"

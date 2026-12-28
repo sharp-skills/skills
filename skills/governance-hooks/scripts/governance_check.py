@@ -14,8 +14,9 @@ Plus `hook`: a ready pre-tool-use adapter that reads a tool-call JSON
 
 Exit convention (hook-native, deliberate — see SKILL.md design decision 1):
   0 = allow (for `hook`: including fail-open on an internal error — unparseable
-      stdin, a damaged value in the config, a bug in a check — with a warning on
-      stderr, because a hook that blocks on its own failure wedges the session)
+      stdin, a damaged rule in the config, a bug in a check — with a warning on
+      stderr, because a hook that blocks on its own failure wedges the session.
+      Only the damaged part is skipped: a block another rule calls for stands)
   2 = block, with an explanation for the model on stderr. Also, for every command
       including `hook`: the config is missing or is not a JSON object. Without
       rules nothing is guarded, so that is loud and blocking, not silent.
@@ -178,46 +179,62 @@ def drift_check(cfg: dict, root: Path, lock_path: str) -> int:
     return 0
 
 
-def hook_decision(cfg: dict, root: Path) -> int:
-    """Tool-call JSON on stdin -> 0 (allow) or 2 (block). May raise; run_hook turns that into allow."""
-    data = json.load(sys.stdin)
-    if override_active(cfg):
-        return 0
+def hook_decision(data: dict, cfg: dict, root: Path) -> tuple[list[str], list[str]]:
+    """Return (reasons to block, errors). Every rule is judged on its own, so a damaged rule or setting
+    is reported and skipped and can never cancel a block that another rule calls for."""
+    blocks: list[str] = []
+    errors: list[str] = []
+
+    def values(key: str) -> list:
+        found = cfg.get(key) or []
+        if isinstance(found, list):
+            return found
+        errors.append(f"{key} is not a list")
+        return []
+
+    def judge(key: str, check) -> None:
+        for number, rule in enumerate(values(key), 1):
+            try:
+                reason = check({key: [rule]})
+            except Exception as exc:
+                errors.append(f"{key} rule {number}: {type(exc).__name__}")
+                continue
+            if reason:
+                blocks.append(reason)
+                return
+
+    try:
+        if override_active(cfg):
+            return [], []
+    except Exception as exc:
+        errors.append(f"override_env: {type(exc).__name__}")
     tool = data.get("tool_name", "")
     ti = data.get("tool_input") or {}
     target = ti.get("file_path") or ti.get("notebook_path") or ""
-    msgs: list[str] = []
-    if tool in set(cfg.get("write_tools") or []) and target:
-        for check in (check_no_touch, check_secret_read):
-            m = check(target, cfg, root)
-            if m:
-                msgs.append(m)
-    elif tool in set(cfg.get("read_tools") or []) and target:
-        m = check_secret_read(target, cfg, root)
-        if m:
-            msgs.append(m)
-    elif tool in set(cfg.get("shell_tools") or []):
-        m = check_secret_cmd(str(ti.get("command", "")), cfg)
-        if m:
-            msgs.append(m)
-    if msgs:
-        print("\n".join(msgs), file=sys.stderr)
-        return 2
-    return 0
+    writes, reads, shells = (tool in values(k) for k in ("write_tools", "read_tools", "shell_tools"))
+    if writes and target:
+        judge("no_touch", lambda one: check_no_touch(target, one, root))
+    if (writes or reads) and target:
+        judge("secret_globs", lambda one: check_secret_read(target, one, root))
+    if shells:
+        judge("secret_cmd_patterns", lambda one: check_secret_cmd(str(ti.get("command", "")), one))
+    return blocks, errors
 
 
 def run_hook(cfg: dict, root: Path) -> int:
-    """Pre-tool-use adapter. Fail-open by design (see SKILL.md): whatever goes wrong inside the hook —
-    unparseable stdin, a damaged rule, a bug in a check — the operation is allowed, loudly."""
+    """Pre-tool-use adapter: tool-call JSON on stdin -> 0 (allow) or 2 (block). Fail-open by design (see
+    SKILL.md): when the hook itself fails and no rule called for a block, the operation is allowed, loudly."""
     try:
-        return hook_decision(cfg, root)
+        blocks, errors = hook_decision(json.load(sys.stdin), cfg, root)
     except Exception as exc:
-        try:
-            print(f"governance hook failed open ({type(exc).__name__}); operation allowed, fix the hook or its config",
-                  file=sys.stderr)
-        except Exception:
-            pass
-        return 0
+        blocks, errors = [], [f"tool-call input: {type(exc).__name__}"]
+    if errors:
+        print(f"governance hook: skipped a damaged part ({'; '.join(errors)}); fix the hook input or its config",
+              file=sys.stderr)
+    if blocks:
+        print("\n".join(blocks), file=sys.stderr)
+        return 2
+    return 0
 
 
 def main() -> int:

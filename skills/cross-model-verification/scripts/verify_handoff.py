@@ -95,7 +95,7 @@ def cross_model_layer(handoff: dict, upstream: dict | None, cmd: str,
         verdict = json.loads(r.stdout[a:b + 1]) if a != -1 and b != -1 else None
         if not isinstance(verdict, dict):
             raise ValueError("no JSON object in verifier output")
-        gaps, contradictions = verdict.get("gaps") or [], verdict.get("contradictions") or []
+        gaps, contradictions = verdict.get("gaps"), verdict.get("contradictions")
         if not isinstance(gaps, list) or not isinstance(contradictions, list):
             raise ValueError("verdict is not {gaps: [...], contradictions: [...]}")
     except Exception as exc:

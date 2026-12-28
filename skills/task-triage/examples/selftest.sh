@@ -32,6 +32,8 @@ python3 "$T" "anything" --config triage-config.json --llm-cmd /nonexistent-class
 # "config error" — the caller would go looking for a mistake in a config that is fine.
 out=$(python3 "$T" "anything" --config triage-config.json --llm-cmd "python3 fake_classifier_malformed.py" 2>/dev/null); code=$?
 [ $code -eq 0 ] && echo "$out" | grep -q '"source": "rules"' && echo "PASS  malformed classifier answer fails soft to rules -> exit 0" || { echo "FAIL  malformed classifier (got $code)"; fail=1; }
+out=$(python3 "$T" "anything" --config triage-config.json --llm-cmd "python3 fake_classifier_malformed.py 0" 2>/dev/null); code=$?
+[ $code -eq 0 ] && echo "$out" | grep -q '"source": "rules"' && echo "PASS  zero is not taken for an empty list -> exit 0" || { echo "FAIL  zero taken for a list (got $code)"; fail=1; }
 
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

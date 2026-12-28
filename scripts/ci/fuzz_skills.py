@@ -201,14 +201,14 @@ def record(skill, work, shell):
         script = Path(os.path.realpath(os.path.join(meta["cwd"], meta["argv"][0])))
         cwd = os.path.relpath(meta["cwd"], copy)
         stdin = (box / "stdin").read_bytes()
-        digest = hashlib.sha256(repr((str(script), meta["pre"], meta["argv"], cwd, stdin, [
+        delta = {k: v.replace(str(copy), "{SKILL}") for k, v in meta["env"].items()
+                 if k not in ENV_SKIP and os.environ.get(k) != v}
+        digest = hashlib.sha256(repr((str(script), meta["pre"], meta["argv"], cwd, delta, stdin, [
             (str(f.relative_to(box)), f.read_bytes()) for f in files_under(box / "skill") + files_under(box / "ext")
         ])).encode()).hexdigest()
         if digest in seen:
             continue
         seen.add(digest)
-        delta = {k: v.replace(str(copy), "{SKILL}") for k, v in meta["env"].items()
-                 if k not in ENV_SKIP and os.environ.get(k) != v}
         calls.append({"skill": skill.name, "copy": str(copy), "box": box, "script": script.relative_to(copy).as_posix(),
                       "cwd": cwd, "pre": meta["pre"], "argv": meta["argv"], "refs": meta["refs"], "rc": meta["rc"],
                       "env": delta, "inputs": [], "stdin": stdin})
@@ -245,8 +245,12 @@ def replay(call, limit, hook, damaged=None):
             env.update(FUZZ_OPENED=str(tmp / "opened.log"),
                        PYTHONPATH=os.pathsep.join(filter(None, [hook, env.get("PYTHONPATH")])))
         try:
-            r = subprocess.run([sys.executable] + call["pre"] + args, cwd=skill / call["cwd"], input=stdin, env=env,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=limit)
+            with open(tmp / "stdin", "w+b") as fh:
+                fh.write(stdin)
+                fh.seek(0)
+                r = subprocess.run([sys.executable] + call["pre"] + args, cwd=skill / call["cwd"], stdin=fh, env=env,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=limit)
+                read_stdin = os.lseek(fh.fileno(), 0, os.SEEK_CUR) > 0      # the position is shared with the script
         except subprocess.TimeoutExpired:
             return None, "", []
         inputs = set()
@@ -257,7 +261,7 @@ def replay(call, limit, hook, damaged=None):
                     if top in path.parents and path.is_file() and path.suffix not in (".py", ".sh", ".pyc") \
                             and skill / "scripts" not in path.parents:
                         inputs.add((base, path.relative_to(top).as_posix()))
-        if call["stdin"]:
+        if read_stdin:
             inputs.add(("stdin", ""))
         return r.returncode, r.stdout.decode("utf-8", "replace"), sorted(inputs)
 
