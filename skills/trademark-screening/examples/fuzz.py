@@ -188,20 +188,20 @@ def snapshot(sb):
     return seen
 
 
-def limits():
-    try:
-        import resource
-        resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, MEMORY_LIMIT))
-    except Exception:           # no such limit on this system (macOS refuses it): the time limit still applies
-        pass
+# The memory limit is set by the child itself before it starts the script: no code runs between
+# fork and exec in this (threaded) process, which the subprocess documentation warns against.
+WRAP = ("import os, resource, sys\n"
+        "resource.setrlimit(resource.RLIMIT_AS, (%d, %d))\n"
+        "os.execv(sys.executable, [sys.executable] + sys.argv[1:])\n" % (MEMORY_LIMIT, MEMORY_LIMIT))
 
 
 def memory_limit_works():
     if os.name != "posix" or sys.platform == "darwin":
         return False
     try:
-        return subprocess.run([sys.executable, "-c", "x = bytearray(%d)" % (MEMORY_LIMIT * 2)], preexec_fn=limits,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode != 0
+        probe = "import resource, sys; sys.exit(resource.getrlimit(resource.RLIMIT_AS)[0] != %d)" % MEMORY_LIMIT
+        return subprocess.run([sys.executable, "-c", WRAP, "-c", probe],     # asks, allocates nothing
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode == 0
     except Exception:
         return False
 
@@ -230,8 +230,9 @@ def run_case(n, seed, scripts, root, use_limit, show=False):
                PYTHONIOENCODING="utf-8")
     faults, code = [], None
     try:
-        p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIME_LIMIT, env=env, cwd=sb,
-                           preexec_fn=limits if use_limit else None)
+        run = [argv[0], "-c", WRAP] + argv[1:] if use_limit else argv
+        p = subprocess.run(run, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIME_LIMIT, env=env, cwd=sb,
+                           stdin=subprocess.DEVNULL)
         outp = p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
         code = p.returncode
         if "Traceback (most recent call last)" in outp:

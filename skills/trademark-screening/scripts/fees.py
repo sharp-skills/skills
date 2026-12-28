@@ -130,8 +130,8 @@ def main():
         ap.error("choose one of --uk-right-start and --uk-paper")
     print("Official fees for %d class(es). Estimate only; confirm on the office's fee page before paying." % n)
     show("UK (UK IPO)", "GBP", uk(n, a.uk_right_start, a.uk_series, a.uk_paper), UK_URL + " and " + UK_FEES_URL,
-         "Renewal every 10 years: GBP %d + GBP %d per extra class; GBP 60 more if renewed in the 6 months "
-         "after expiry. Restoring a lapsed mark (form TM13): GBP 125 on top of the renewal fee."
+         "Renewal: GBP %d + GBP %d per extra class; GBP 60 more if renewed late. Restoring a lapsed mark "
+         "(form TM13): GBP 125 on top of the renewal fee. When each is due: https://www.gov.uk/renew-your-trade-mark"
          % (UK["renewal"], UK["renewal_extra"])
          + (" Paper: the fees page gives no separate extra-class figure; the general GBP 60 is used, confirm on form TM3."
             if a.uk_paper and n > 1 else ""))
@@ -143,14 +143,15 @@ def main():
          "typed as free text or an ID Manual fill-in field is misused (--us-freeform); USD 200 for each further "
          "1,000 characters in a class that has free text, counting ALL characters of that class, ID Manual "
          "entries, punctuation and spaces included (--us-extra-1000 N). Show them to the person as possible "
-         "extras with the second link. Upkeep per class: USD %d declaration of use in years 5-6 (USD %d with incontestability), USD %d "
-         "declaration + renewal in years 9-10. Filed in the six-month grace period: USD %d more per class "
+         "extras with the second link. Upkeep per class: USD %d first declaration of use (USD %d with incontestability), USD %d "
+         "declaration + renewal, repeated. Filed late, in the grace period: USD %d more per class "
          "for the declaration alone, USD %d more per class for declaration + renewal together. A Madrid-based "
          "registration files a Section 71 declaration instead (USD %d, grace USD %d) and renews at WIPO, not "
-         "the USPTO. An applicant domiciled outside the US must be represented by a US-licensed attorney (Madrid route: from the first refusal)."
+         "the USPTO. An applicant domiciled outside the US must be represented by a US-licensed attorney (Madrid route: from the first refusal). "
+         "This script gives no dates: when each fee falls due is on the office's page and on its notices."
          % (US["sec8"], US["sec8_15"], US["sec8_9"], US["grace"], US["grace_8_9"], US["sec8"], US["grace"]))
     show("EU (EUIPO, individual mark)", "EUR", eu(n, a.eu_paper), EU_URL,
-         "Fee due within 1 month of filing. Opposition by a third party costs them EUR %d." % EU["opposition"],
+         "Opposition by a third party costs them EUR %d." % EU["opposition"],
          read=EU_CHECKED)
 
 

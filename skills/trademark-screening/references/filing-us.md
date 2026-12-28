@@ -57,7 +57,7 @@ Source: https://www.uspto.gov/trademarks/apply/basis
 | Use in commerce, §1(a) | The mark is already used with **all** listed goods/services | Date of first use anywhere, date of first use in commerce, one specimen per class, verified statement |
 | Intent to use, §1(b) | A real ("bona fide") intention to use it | Verified statement of intent. Not a basis for registration: use must be shown later |
 | Foreign registration, §44(e) | Owner holds a registration of the same mark for the same goods in its country of origin | Copy of the registration (with translation), goods not broader than it, verified statement of intent to use |
-| Foreign application, §44(d) | US application filed **within six months** of the first foreign application | Priority claim with the foreign filing details; a registration basis is still needed before registration |
+| Foreign application, §44(d) | US application filed within the priority period after the first foreign application (the period is on the basis page; not stated here) | Priority claim with the foreign filing details; a registration basis is still needed before registration |
 
 More than one basis may be claimed, but not use and intent-to-use for the same goods. "In use in commerce" means, for goods, the mark on the goods, packaging or point-of-sale displays (web pages included) **and** the goods actually sold or shipped; for services, the mark used in selling or advertising them **and** the services actually rendered.
 
@@ -65,12 +65,12 @@ More than one basis may be claimed, but not use and intent-to-use for the same g
 
 Sources: process page above; https://www.uspto.gov/trademarks/apply/intent-use-itu-applications
 
-1. After publication with no opposition, a **notice of allowance** issues, about eight weeks after the publication date.
-2. Within **six months** of the notice: file a **statement of use** ($150 per class) or a first **extension request** ($125 per class).
-3. Up to four more six-month extensions are possible, each needing good cause; the total cannot exceed **36 months** from the notice of allowance.
-4. Miss it and the application is abandoned; fees are not refunded. A petition to revive ($250) must be filed no later than **two months after the issue date of the Notice of Abandonment**; if the notice never arrived, within two months of learning of the abandonment and no later than six months after the abandonment date shown in TSDR (https://www.uspto.gov/trademarks/apply/reviving-abandoned-application). At most **five** extension requests exist, six months each.
+1. After publication with no opposition, a **notice of allowance** issues.
+2. By the deadline in that notice: file a **statement of use** ($150 per class) or a first **extension request** ($125 per class).
+3. Further extensions are possible, each needing good cause, up to a fixed number and a fixed overall limit: read both on https://www.uspto.gov/trademarks/apply/intent-use-itu-applications.
+4. Miss it and the application is abandoned; fees are not refunded. A petition to revive ($250) has its own short deadline, which depends on whether the Notice of Abandonment was received: read it on https://www.uspto.gov/trademarks/apply/reviving-abandoned-application before saying anything about it.
 5. Before approval for publication, use can instead be claimed by an amendment to allege use ($150 per class).
-6. Registration issues roughly two months after the statement of use is approved.
+6. Registration issues after the statement of use is approved.
 
 ## 5. The specimen, and why mock-ups fail
 
@@ -97,25 +97,25 @@ Not required for §44 or Madrid-based applications at filing; required again wit
 Source: https://www.uspto.gov/trademarks/basics/trademark-process
 
 1. A serial number is assigned; an examining attorney reviews the application. "This may take a number of months."
-2. If there is an objection, an **office action** issues. Reply within **three months** of its issue date or the application is abandoned; one three-month extension can be bought. **Madrid-based applications: six months, no extension, counted from the "date on which the notification was sent to WIPO (mailing date)"**, not from the day the applicant received it: the date is on the WIPO cover letter and in TSDR under Documents, "IB-1rst Refusal Note", Create/Mail Date (wording of a USPTO provisional refusal, read 2026-12-28; the USPTO page says only "six months from the issue date"). Take the deadline from the notice itself.
-3. If accepted, the mark is **published** in the Trademark Official Gazette. Anyone has **30 days** to oppose or to ask for more time; oppositions are heard by the Trademark Trial and Appeal Board.
+2. If there is an objection, an **office action** issues. It must be answered by the deadline printed in it or the application is abandoned; an extension can be bought for some actions. **A Madrid-based application has a different deadline and a different starting date** (the date the refusal was sent to WIPO, not the date it arrived): take it from the refusal itself. Page: https://www.uspto.gov/trademarks/maintain/responding-office-actions.
+3. If accepted, the mark is **published** in the Trademark Official Gazette. For a limited time anyone may oppose or ask for more time; oppositions are heard by the Trademark Trial and Appeal Board.
 4. Use-based, §44 and Madrid applications then register; intent-to-use applications get the notice of allowance (section 4).
-5. The office advises checking the application's status every three to four months and keeping the address and email current. Official letters are always in the TSDR "documents" tab.
+5. The office advises checking the application's status regularly and keeping the address and email current. Official letters are always in the TSDR "documents" tab.
 
 ## 7. Keeping it alive
 
 Source: https://www.uspto.gov/trademarks/maintain/keeping-your-registration-alive ; fees from the fee page.
 
-| When (from the registration date) | Filing | Fee per class |
+| Filing after registration (when: https://www.uspto.gov/trademarks/maintain/keeping-your-registration-alive) | What | Fee per class |
 |---|---|---|
-| Between years 5 and 6 | Declaration of use (Section 8) | $325 |
+| First upkeep filing | Declaration of use (Section 8) | $325 |
 | Same window, optional | Combined with declaration of incontestability (Sections 8 and 15) | $575 (Section 15 alone: $250) |
-| Between years 9 and 10, then every 10 years | Declaration of use and renewal (Sections 8 and 9) | $650 |
-| Six-month grace period after each deadline | Same filing, late | Section 8 alone: +$100 per class. Sections 8 and 9 together: +$200 per class |
+| Later upkeep filings, repeated | Declaration of use and renewal (Sections 8 and 9) | $650 |
+| Filed late, in the grace period the office allows | Same filing | Section 8 alone: +$100 per class. Sections 8 and 9 together: +$200 per class |
 
-**Registered through Madrid (Section 66(a))? This table is not yours.** File a **Section 71** declaration instead ($325 per class, +$100 in the grace period) between years 5 and 6, between years 9 and 10 and every 10 years after the US registration date; there is no Section 9 renewal at the USPTO: the international registration is renewed with WIPO every 10 years, on its own date (https://www.uspto.gov/ip-policy/international-protection/madrid-protocol/inbound-post-registration). 
+**Registered through Madrid (Section 66(a))? This table is not yours.** File **Section 71** declarations at the USPTO instead ($325 per class, +$100 in the grace period); there is no Section 9 renewal at the USPTO: the international registration is renewed with WIPO, on its own date (https://www.uspto.gov/ip-policy/international-protection/madrid-protocol/inbound-post-registration).
 
-Miss the grace period and the registration is cancelled or expires; the only way back is a new application. Each declaration needs a specimen of current use. Incontestability needs, among other things, five years of continuous use and a Principal Register registration.
+Miss the grace period and the registration is cancelled or expires. Each declaration needs a specimen of current use. Incontestability has its own conditions (same page).
 
 ## 8. ™, ℠ and ®
 
@@ -131,4 +131,4 @@ Filing puts the owner's details on a public record, and offers and "invoices" fo
 
 ## Pack checklist
 
-Owner name, entity type, domicile address · attorney (required if domiciled abroad; for a Madrid designation, from the first refusal) · mark type and drawing, description, colour claim · classes and ID Manual identifications · basis per class, dates of use · specimen per class with URL and date, or the plan to file a statement of use · fees from `scripts/fees.py` · deadlines as printed on the office's notices (periods: `after-filing.md`) · the scam warning · date every figure was re-checked.
+Owner name, entity type, domicile address · attorney (required if domiciled abroad; for a Madrid designation, from the first refusal) · mark type and drawing, description, colour claim · classes and ID Manual identifications · basis per class, dates of use · specimen per class with URL and date, or the plan to file a statement of use · fees from `scripts/fees.py` · deadlines exactly as printed on the office's notices · the scam warning · date every figure was re-checked.

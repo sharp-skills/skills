@@ -20,7 +20,7 @@ A new brand, one mark, clean application (accepted goods wording, complete infor
 | Application, standard route | £205 | £205 + £60 = **£265** | $350 | 2 × $350 = **$700** |
 | Mark already in use: total to registration | **£205** | **£265** | **$350** | **$700** |
 | Mark not yet in use: statement of use later | no such step | no such step | + $150 = **$500** | + 2 × $150 = **$1,000** |
-| Each six-month extension to show use | - | - | + $125 | + $250 |
+| Each extension of time to show use | - | - | + $125 | + $250 |
 | Alternative first step | Right Start: £125 + £125 = £250 | (£125 + £30) × 2 = £310 | - | - |
 | Attorney | not included (not required by the pages read) | not included | not included (**required** if the owner is domiciled outside the US; on the Madrid route, from the first refusal) | not included |
 
@@ -32,22 +32,22 @@ Ways the UK figure grows: +£60 for each series mark from the third to the sixth
 
 | Stage | UK | US |
 |---|---|---|
-| First response from the office | Examination report in 2-3 weeks | Examination "may take a number of months" (no figure given) |
-| Time to answer an objection | 2 months | 3 months from the office action, one paid 3-month extension |
-| Publication for opposition | 2 months | 30 days (others can ask to extend) |
-| Registration if nothing goes wrong | After the opposition period (2 months; 3 if someone filed a TM7A); "around 3 to 4 months" from application | In use: the next notice comes three to four months after the publication notice. Intent to use: notice of allowance about 8 weeks after publication, then up to 6 months (extendable to 36) to show use, then about 2 months to register |
+| First response from the office | Examination report | Examination "may take a number of months" (no figure given) |
+| Answering an objection | By the deadline in the report | By the deadline in the office action |
+| Publication for opposition | A limited time, which a TM7A can lengthen | A limited time, which others can ask to extend |
+| Registration if nothing goes wrong | After the opposition period; "usually takes around 3 to 4 months" from application (https://www.gov.uk/how-to-register-a-trade-mark; a duration, not a deadline) | In use: after the opposition period. Intent to use: a notice of allowance, then the statement of use, then registration |
 | Proof of use at filing | Not asked | Specimen required for a use-based application; mock-ups refused |
-| First upkeep | Renewal at 10 years: £245 + £60 per extra class | Declaration of use between years 5 and 6: $325 per class |
-| Next upkeep | Every 10 years | Declaration and renewal between years 9 and 10: $650 per class, then every 10 years |
-| Vulnerable for non-use | After 5 years without genuine use | Declarations of use must be filed, each with a specimen |
+| First upkeep | Renewal: £245 + £60 per extra class | First declaration of use: $325 per class |
+| Next upkeep | Renewal again | Declaration and renewal: $650 per class, repeated |
+| Vulnerable for non-use | Yes, after a period without genuine use | Declarations of use must be filed, each with a specimen |
 
-Ten-year official cost for one class, nothing going wrong and filed on time: UK £205 + £245 at renewal = **£450**. US, already in use: $350 + $325 + $650 = **$1,325**; US, intent to use with no extension: $500 + $325 + $650 = **$1,475**. Two classes: UK £265 + £305 = **£570**; US in use $700 + $650 + $1,300 = **$2,650**.
+Official cost for one class up to and including the first renewal, nothing going wrong and filed on time: UK £205 + £245 at renewal = **£450**. US, already in use: $350 + $325 + $650 = **$1,325**; US, intent to use with no extension: $500 + $325 + $650 = **$1,475**. Two classes: UK £265 + £305 = **£570**; US in use $700 + $650 + $1,300 = **$2,650**.
 
 Do not convert currencies in the pack unless the person asks, and then state the rate and its date.
 
 ## EU, for comparison
 
-Online: €850 for one class, €900 for two, +€150 for each class from the third; fee due within one month of filing; opposition period three months after publication (`filing-eu-madrid.md`).
+Online: €850 for one class, €900 for two, +€150 for each class from the third (`filing-eu-madrid.md`).
 
 ## Which mark to file when the budget covers one
 
@@ -55,4 +55,4 @@ The word in plain (standard) characters gives the widest cover, because it is no
 
 ## Order of filing when several countries matter
 
-A first application starts a six-month priority period: a later application elsewhere within that time can claim the first filing date (USPTO basis page for the US; EUIPO availability page for the EU). A common plan is therefore: file at home first, use the six months to see how the search and the launch go, then file abroad or through Madrid within the period. Count the six months from the first filing date on the filing receipt. If use in the US is some way off, the intent-to-use basis holds the date without a specimen.
+A first application starts a priority period: a later application elsewhere within it can claim the first filing date (USPTO basis page for the US; EUIPO availability page for the EU; the length is read there, not here). A common plan is therefore: file at home first, see how the search and the launch go, then file abroad or through Madrid within the period. If use in the US is some way off, the intent-to-use basis holds the date without a specimen.

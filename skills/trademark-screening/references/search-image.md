@@ -17,7 +17,7 @@ A word search never finds a look-alike picture. Clear the **shape** as its own j
 
 **UK IPO** search offers "keyword, phrase or image" (https://www.gov.uk/search-for-trademark).
 
-**USPTO** has no image query: "Currently, our search system doesn't allow reverse image searching" (https://www.uspto.gov/trademarks/search/design-search-codes). Search figurative US marks two ways:
+**USPTO**: an image search exists as a beta feature for users signed in to a USPTO.gov account ("Image search" in the drop-down, then upload; https://www.uspto.gov/trademarks/search/trademark-search-system-updates, updated 5 Oct 2026, read 2026-12-28). The agent does not sign in: if the person has an account, they run it and say what came back; otherwise report "USPTO image search: not run (needs the person's account)". The office calls it "a supplemental strategy" and says "it's best to use both methods", so search figurative US marks these two ways as well:
 
 - **Design search codes.** Six digits in three pairs: category, division, section (the office's example: category "animals", division "birds and bats", section "eagles"). Look up the codes for each prominent element in the Design Search Code Manual (https://tmdesigncodes.uspto.gov), then query `DC:26.17.13` or `DC:261713` (tag from the office's field-tag handout), combined with `LD:true` and a coordinated class, for example `DC:261713 AND LD:true AND CC:009`. If there are too many results, the office suggests adding a second code for another element or limiting by coordinated class; you can also drop the section and search the division.
 - **Text description.** `DE:` searches the written description of the mark (`DE:panda`). Try the intended reading and the stranger's reading.

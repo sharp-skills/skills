@@ -6,7 +6,7 @@ All figures and rules read on the linked gov.uk and legislation.gov.uk pages on 
 
 - The UK and the Isle of Man. Guernsey and Jersey have their own registers. (https://www.gov.uk/how-to-register-a-trade-mark)
 - **Not the EU, and an EU trade mark does not cover the UK.** Since 1 January 2021 EU trade marks are no longer protected in the UK. For every EU mark registered before that date the IPO created a "comparable UK trade mark" at no charge: it keeps the EU mark's filing, priority and seniority dates, is independent of the EU mark, is numbered with the last eight digits of the EU number after the prefix `UK009`, and is renewed separately at the IPO. Use in the EU before 1 January 2021 counts as use of the comparable mark; EU use outside the UK after that date does not. (https://www.gov.uk/guidance/eu-trade-mark-protection-and-comparable-uk-trade-marks) So a business that needs both territories files twice, or uses the Madrid route to add the other; and a UK search must include the `UK009` marks.
-- A registration lasts 10 years and is renewed every 10 years.
+- A registration has to be renewed to stay alive: the date is on the register record (https://www.gov.uk/renew-your-trade-mark).
 
 ## 2. What can be registered
 
@@ -21,7 +21,7 @@ Source: https://www.gov.uk/guidance/how-to-classify-trade-marks
 - 45 Nice classes: goods 1-34, services 35-45. Choose at least one class and, within it, specific terms. Use the IPO's "search UK trade mark classes" service for accepted terms.
 - Protection covers only the classes and terms chosen. **Nothing can be added after the application is sent**; a later expansion needs a new application and a second set of renewal fees.
 - The fee is per class, not per term.
-- List only what the mark is used for now or will be within about five years. Unused goods invite challenge: a registration can be revoked if not put to genuine use within five years of registration, or if use stops for five years (Trade Marks Act 1994 s.46, https://www.legislation.gov.uk/ukpga/1994/26/section/46).
+- List only what the mark is used for now or will be soon. Unused goods invite challenge: a registration can be revoked for lack of genuine use (Trade Marks Act 1994 s.46, https://www.legislation.gov.uk/ukpga/1994/26/section/46: read the period there).
 - A narrower, more specific list is less likely to be opposed.
 - The class must fit the real use (the page's example: alcohol for chemical use is class 1, alcoholic drinks class 33). Selling other people's goods in a shop is a class 35 retail service, not the goods class.
 
@@ -39,15 +39,15 @@ Sources: https://www.gov.uk/how-to-register-a-trade-mark/start-your-application 
 | Series application: marks 1 and 2 | included |
 | Series: each mark from the third to the sixth | £60, not refunded if the series is refused |
 | Renewal (TM11) | £245 + £60 per additional class |
-| Restore a lapsed registration (TM13), by post, expired more than 6 months but less than a year ago | £125 restoration fee **plus the renewal fee**; the £125 is not refunded. The TM13 form (rev. April 2026) prints the renewal part as £200 + £50 per extra class while the web pages say £245 + £60: ask the IPO which applies before paying |
-| Late renewal, in the 6 months after expiry | Renewal fee + £60 |
+| Restore a lapsed registration (TM13), by post, only within the time the renewal page allows | £125 restoration fee **plus the renewal fee**; the £125 is not refunded. The TM13 form (rev. April 2026) prints the renewal part as £200 + £50 per extra class while the web pages say £245 + £60: ask the IPO which applies before paying |
+| Late renewal, within the time the renewal page allows after expiry | Renewal fee + £60 |
 | Searching, class search, tracking a mark | free |
 | Opposing someone else's application (TM7) | £125 on s.5(1)/5(2) grounds only; £250 on other grounds; fast track £125. A notice of threatened opposition (TM7A) and a defence (TM8) are free |
 | Applying to invalidate, or to revoke for non-use (TM26) | £250 |
 
 `scripts/fees.py --classes N` adds these up.
 
-**Right Start** suits a first-time applicant: for the first payment the IPO examines the application and reports whether it meets the rules; the applicant then has **28 days** to continue, challenge or discuss. Across both payments it costs more than a standard application (for one class £250 against £205) but the second half is only paid if the applicant goes on.
+**Right Start** suits a first-time applicant: for the first payment the IPO examines the application and reports whether it meets the rules; the applicant then has a short fixed time, stated in the report, to continue, challenge or discuss. Across both payments it costs more than a standard application (for one class £250 against £205) but the second half is only paid if the applicant goes on.
 
 ## 5. Series marks
 
@@ -60,11 +60,11 @@ Up to **six** variations in one application, when they look the same, sound the 
 Sources: https://www.gov.uk/how-to-register-a-trade-mark and its "after you apply" and "when registered" pages
 
 1. Apply online (or on paper) with: the mark; the owner's personal or company details; classes and terms.
-2. **Examination report within 2 to 3 weeks.** If it raises objections, there are **2 months** to resolve them.
-3. With no objections, or once they are resolved, the application is **published in the trade marks journal for 2 months**, during which anyone may oppose. **The 2 months are not final**: anyone who files form TM7A ("notice of threatened opposition", online, no fee) within them has until the end of a **third month** to oppose. So "no opposition" can be said only after checking the record once 3 months have passed, or after 2 months if the record shows no TM7A. (https://www.gov.uk/government/publications/trade-marks-standard-opposition/guidance-standard-opposition-proceedings-before-the-trade-marks-tribunal, updated 18 Nov 2026, read 2026-12-28)
+2. **Examination report.** If it raises objections, they must be resolved by the deadline in the report.
+3. With no objections, or once they are resolved, the application is **published in the trade marks journal**, and for a limited time anyone may oppose. **That time can be lengthened** for a party who files form TM7A ("notice of threatened opposition", online, no fee). So "no opposition" is said only from the record, never by counting days. (https://www.gov.uk/government/publications/trade-marks-standard-opposition/guidance-standard-opposition-proceedings-before-the-trade-marks-tribunal, read 2026-12-28)
 4. If opposed, the choices are to talk to the opponent, withdraw, or defend (with legal costs). The mark cannot be registered for the opposed classes or terms until it is settled.
-5. Unopposed, the mark is registered after the opposition period (2 months, or 3 where a TM7A was filed) and a certificate is issued (the "about 10 weeks after publication" in earlier versions was not found on the pages opened on 2026-12-28: do not quote it). From application to grant "usually takes around 3 to 4 months" when there are no issues.
-6. After registration: report changes of name, address or ownership; renew every 10 years.
+5. Unopposed, the mark is registered after the opposition period and a certificate is issued. From application to grant "usually takes around 3 to 4 months" when there are no issues (https://www.gov.uk/how-to-register-a-trade-mark, read 2026-12-28; a duration, not a deadline).
+6. After registration: report changes of name, address or ownership; renew when the register record says.
 
 The UK office checks for similar earlier marks itself, but the search before filing is still the applicant's protection against an opposition.
 

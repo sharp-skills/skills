@@ -53,13 +53,9 @@ OFFICES = {
 
 def check_log(path):
     """Validate a filled-in query log. Returns (problems, summary_lines)."""
-    if not os.path.isfile(path):
-        return ["%s: file not found" % path], []
+    num = lambda v: re.fullmatch(r"[0-9]{1,9}", v) is not None       # isdigit() also accepts signs int() cannot read
     try:
-        if os.path.getsize(path) > places.MAX_LEDGER:
-            return ["%s: too large to be a query log" % path], []
-        with open(path, encoding="utf-8", newline="") as fh:
-            rows = list(csv.DictReader(fh))
+        rows = list(csv.DictReader(places.read_text(path, places.MAX_LEDGER).splitlines()))
     except (OSError, UnicodeDecodeError, csv.Error) as exc:
         return ["%s: cannot be read as a query log (%s)" % (path, str(exc)[:100])], []
     if not rows or any(not isinstance(rows[0].get(c), str) for c in COLUMNS) or \
@@ -80,10 +76,10 @@ def check_log(path):
             src["run"] += 1
             if not re.match(r"^\d{4}-\d{2}-\d{2}", (r["date_run"] or "").strip()):
                 problems.append("%s: status %r needs date_run (YYYY-MM-DD)" % (where, st))
-            if not tot.isdigit():
+            if not num(tot):
                 problems.append("%s: status %r needs the result count seen on the page in total_results; "
                                 "if no count was seen, the status is 'failed'" % (where, st))
-            elif not op.isdigit():
+            elif not num(op):
                 problems.append("%s: results_opened must be a number (0 if none were opened)" % where)
             elif int(op) > int(tot):
                 problems.append("%s: results_opened (%s) is more than total_results (%s)" % (where, op, tot))
@@ -131,9 +127,9 @@ def write_new(path, text):
 
 
 def variants(name):
-    # plain ASCII is lowercased, as the registers' syntax expects; any other name stays exactly as written
-    base = re.sub(r"\s+", " ", name.strip())
-    base = base.lower() if places.plain_ascii(base) else base
+    # Register syntax wants lowercase terms. Each letter is lowered on its own, and only where that
+    # gives one letter back, so no name is changed on the way (the web searches keep the capitals).
+    base = "".join(c.lower() if len(c.lower()) == 1 else c for c in re.sub(r"\s+", " ", name.strip()))
     words = places.words_of(base)       # letters and their marks, any script: nothing is dropped
     joined = "".join(words)
     out = {}

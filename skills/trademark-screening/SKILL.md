@@ -1,11 +1,11 @@
 ---
 name: trademark-screening
-description: Screens a brand name or a logo against earlier trade marks and prepares a filing pack. Looks first for the exact name where such products live in the person's own market (web, app stores, company register, domains), then searches registers by word and by image, opens the live site and live register record of every close hit, rates name strength, similarity and risk, and gives a short answer with evidence, what was not checked, next steps and costs. Drafts UK, US, EU and Madrid filing packs with current official fees, deadlines, upkeep, TM versus registered-symbol rules and fake-invoice warnings. Use when someone asks whether a name or logo is taken, free to use or registrable, wants a trade mark search or clearance, asks how or what it costs to register a trade mark, needs a goods list, specimen or image rules for an application, or asks about opposition, renewal or deadlines. Not for drawing a logo or building brand guidelines.
+description: Screens a brand name or a logo against earlier trade marks and prepares a filing pack. Looks first for the exact name where such products live in the person's own market (web, app stores, company register, domains), then searches registers by word and by image, opens the live site and live register record of every close hit, rates name strength, similarity and risk, and gives a short answer with evidence, what was not checked, next steps and costs. Drafts UK, US, EU and Madrid filing packs with current official fees, upkeep, TM versus registered-symbol rules and fake-invoice warnings. Use when someone asks whether a name or logo is taken, free to use or registrable, wants a trade mark search or clearance, asks how or what it costs to register a trade mark, needs a goods list, specimen or image rules for an application, or asks about opposition, renewal or deadlines. Not for drawing a logo or building brand guidelines.
 license: Apache-2.0
 compatibility: Any agent. Searching needs web search, web fetch or a browser; without them the skill hands over a few exact queries and reports nothing as checked. Scripts need Python 3.9+.
 metadata:
   author: SharpSkills
-  version: "2.3.0"
+  version: "2.4.0"
   category: legal
   tags: "trademark, trade mark, clearance, brand name, logo search, USPTO, UKIPO, EUIPO, Madrid, filing"
   sources: "uspto.gov, gov.uk, legislation.gov.uk, euipo.europa.eu, eur-lex.europa.eu, wipo.int; facts checked 2026-12-28"
@@ -38,7 +38,7 @@ Find the row; deliver that and no more: no extra searches, no side findings. **A
 | Out-of-date hit | what changed, what it means (half a page) | what changed, when · what that removes, what not · what to check in the person's own register · keep or change |
 | Descriptive name; filing plan | steps, cheapest sensible first (one page) | usable but not ownable as it stands · a logo application protects the picture, not descriptive words in it · an owner domiciled outside the US needs a US-licensed attorney (Madrid: from the first refusal): never "file it yourself" · totals include later fees (US intent to use: statement of use) |
 | "Just confirm it", in a hurry | safe today, and not yet (a few lines) | never "clear" · what was opened now · ® only with a registration shown |
-| Cost or deadline | figures, no searching (short) | each fee with the office's URL and date read · whole-route total, later fees included · the attorney rule · professional fees as a labelled estimate |
+| Cost or deadline | figures, no searching (short) | each fee with the office's URL and date read · whole-route total, later fees included · the attorney rule · professional fees as a labelled estimate · a deadline: quoted from its page opened now, or "not read" |
 | Filing pack | the pack, offices named only | mark as filed · goods · basis (US: use, intent, home registration §44(e) or Madrid: `references/filing-us.md`) · who signs and files · fees and dates re-checked today |
 
 **Last step, every job: reread once.** Each hit, search and office is described one way everywhere, chat and file ("checked" and "not checked" cannot both stand); every must-contain point is there. Name or logo check: save the draft, run `variants.py --verify <ledger> <draft>`, fix what it prints.
@@ -67,7 +67,7 @@ Look at any artwork handed over, even for a name-only question: say if its lette
 
 ## Scripts
 
-Local, no network: `variants.py` (plan, ledger, final check), `fees.py`. New files only. No script draws, compares pictures or computes dates: see the references.
+Local, no network: `variants.py` (plan, ledger, final check), `fees.py`. New files only; no pictures, no dates.
 
 ## References
 
@@ -78,4 +78,4 @@ Local, no network: `variants.py` (plan, ledger, final check), `fees.py`. New fil
 - `references/report.md`: read for the free-form answers and a lawyer brief.
 - `references/costs-and-timelines.md`: read for any cost or "how long" question.
 - `references/filing-uk.md`, `references/filing-us.md`, `references/filing-eu-madrid.md`: read for an application at that office.
-- `references/after-filing.md`: read for deadlines, renewals, ™ and ®, scam invoices, watching, disputes, open-source policy.
+- `references/after-filing.md`: read for deadline sources, upkeep, ™ and ®, scam invoices, watching, disputes, open-source policy.

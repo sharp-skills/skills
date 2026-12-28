@@ -14,7 +14,8 @@ import os
 import re
 import sys
 import unicodedata
-from urllib.parse import quote
+import stat
+from urllib.parse import parse_qsl, quote, urlsplit
 
 sys.dont_write_bytecode = True
 
@@ -47,7 +48,7 @@ P = {
     "rdap_uk": (".co.uk domain", "https://rdap.nominet.uk/uk/domain/{j}.co.uk",
                 "HTTP 404: not registered; a record = found: registered, give the date"),
     "site": ("site on the name's own domain", "https://{j}.com",
-             "does not load, parked or for sale; a live shop or product = found (try the other registered endings too)"),
+             "a parked or for-sale page; a live shop or product = found; no answer or a timeout = not checked"),
     "gh_users": ("GitHub accounts", "https://api.github.com/search/users?q={b}&per_page=10",
                  "total_count 0, or no login or name bearing the name"),
     "gh_repos": ("GitHub repositories", "https://api.github.com/search/repositories?q={r}+in:name&per_page=10",
@@ -188,10 +189,32 @@ def idn(label):
 
 
 def cap(text):
-    """Capitalise each word of an all-lowercase ASCII term; leave anything else exactly as written."""
-    if not plain_ascii(text) or text != text.lower():
+    """Capitalise each word of an all-lowercase term that starts with a plain a-z letter; leave the
+    person's own capitals, and every other alphabet, exactly as written."""
+    if text != text.lower():
         return text
-    return " ".join(w[:1].upper() + w[1:] for w in text.split())
+    return " ".join(w[:1].upper() + w[1:] if "a" <= w[:1] <= "z" else w for w in text.split())
+
+
+def read_text(path, limit):
+    """The text of a regular file of at most `limit` bytes. Anything else (a device, a pipe, a folder,
+    a bigger file) is an OSError; nothing is read from it and nothing can hang."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
+        chunks, size = [], 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > limit:
+                raise OSError("larger than %d KB" % (limit // 1024))
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+    return b"".join(chunks).decode("utf-8")
 
 
 def shown_forms(name):
@@ -368,7 +391,7 @@ def ledger_text(name, kind, rows, args=None):
     return "\n".join(out) + "\n"
 
 
-URL_RE = re.compile(r"https?://[^\s|<>\")\]]+")
+URL_RE = re.compile(r"https?://[^\s|<>\"'`\]]+")
 NONE_RE = re.compile(r"\b(no|none|nothing|not any|zero|not find|didn'?t find|couldn'?t find|unable to find)\b", re.I)
 SUBJ_RE = re.compile(r"\b(found|seen|exists?|turned up|c[ao]mes? up|identified|namesakes?|match(es)?|conflicts?|hits?|"
                      r"(this|that|the)( exact| same)? name|same name|exact name)\b", re.I)
@@ -384,33 +407,61 @@ LIMITERS = ("places read", "place read", "results read", "places checked", "plac
 LIMIT_RE = re.compile(r"\b\d+ (places|results|searches|sources)\b|" + "|".join(r"\b%s\b" % re.escape(w) for w in LIMITERS), re.I)
 
 
-def _norm(u):
-    u = re.sub(r"^https?://", "", u.strip().lower())
-    u = re.sub(r"^www\.", "", u)
-    return u.rstrip("/.,;")
+SEARCH_KEYS = ("q", "term", "query", "search", "keywords", "search_query", "s", "k", "text", "title")
 
 
-def _host(u):
-    return _norm(u).split("/")[0].split("?")[0]
+def address(u):
+    """An address taken apart: (site, path, the parameters that matter). Two links are the same page
+    only if all three are equal; nothing is compared as a piece of text."""
+    try:
+        p = urlsplit(u.strip().rstrip(".,;:!?)*"))
+        host = (p.hostname or "").lower()
+    except ValueError:
+        return None
+    if not host:
+        return None
+    host = host[4:] if host.startswith("www.") else host
+    query = tuple(sorted((k.lower(), v) for k, v in parse_qsl(p.query, keep_blank_values=True)
+                         if not TRACKING.match(k.lower())))
+    return host, p.path.rstrip("/").lower(), query
+
+
+def is_search(u):
+    """True for an address that is a search or a query, not the page of one thing: a path step that is
+    'search' (or search.json), or a search parameter. 'searchlight.com' and '/searchkit' are not."""
+    a = address(u) if u.lower().startswith("http") else None
+    if a is None:
+        return True
+    steps = [seg.split(".")[0] for seg in a[1].split("/")]
+    return "search" in steps or any(k in SEARCH_KEYS or "search" in k or
+                                    (k == "action" and ("search" in v.lower() or "query" in v.lower())) for k, v in a[2])
+
+
+def report_addresses(report):
+    """Every address in the report, taken apart, plus every bare domain name written in it."""
+    links = {address(u) for u in URL_RE.findall(report)}
+    links.discard(None)
+    domains = {d.strip(".-").lower() for d in re.findall(r"(?<![\w@/.-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?![\w-])", report.lower())}
+    domains |= {a[0] for a in links}
+    return links, {d[4:] if d.startswith("www.") else d for d in domains}
 
 
 def read_ledger(path):
     planned, rows = None, []
-    with open(path, encoding="utf-8") as fh:
-        for n, line in enumerate(fh, 1):
-            if line.startswith("# args: ") and planned is None:
-                planned = line[len("# args: "):].strip()
-            if line.startswith("#"):
-                continue
-            if not line.strip():
-                continue
-            parts = [p.strip() for p in line.rstrip("\n").split(" | ", 3)]
-            parts += [""] * (4 - len(parts))
-            rows.append({"line": n, "outcome": parts[0].lower(), "place": parts[1], "address": parts[2], "seen": parts[3]})
+    for n, line in enumerate(read_text(path, MAX_LEDGER).splitlines(), 1):
+        if line.startswith("# args: ") and planned is None:
+            planned = line[len("# args: "):].strip()
+        if line.startswith("#"):
+            continue
+        if not line.strip():
+            continue
+        parts = [p.strip() for p in line.rstrip("\n").split(" | ", 3)]
+        parts += [""] * (4 - len(parts))
+        rows.append({"line": n, "outcome": parts[0].lower(), "place": parts[1], "address": parts[2], "seen": parts[3]})
     return planned, rows
 
 
-TRACKING = re.compile(r"^(utm_\w+|uo|ref|hl|gl|mt|l|cc|country|lang|locale|source|fbclid|gclid)$")
+TRACKING = re.compile(r"^(utm_\w+|uo|ref|mt|fbclid|gclid)$")      # says where a visitor came from, not which page
 # Reasons that make "not checked" a legitimate final outcome rather than work left undone.
 DENIED_RE = re.compile(
     r"\b(person|user|owner|client|customer)\b.{0,25}\b(declined|refused|said no|asked (me |us )?not|did not (allow|agree|consent)|"
@@ -425,43 +476,26 @@ MAX_LEDGER = 2 * 1024 * 1024
 MAX_REPORT = 5 * 1024 * 1024
 
 
-SEARCH_KEYS = re.compile(r"[?&](q|term|query|search|keywords|search_query|s|k|text|title)=", re.I)
-
-
-def _is_search(address):
-    """True for an address that is a search or a query, not the page of one thing."""
-    a = address.lower()
-    return (not a.startswith("http")) or "/search" in a or bool(SEARCH_KEYS.search(a)) or "?action=query" in a
-
-
 def finding_links(r):
     """Links that identify the finding itself: its own page, written in the last field, or the address
     when the address is the found page (a package, a shop, a domain). A search address is never the
     finding, wherever it is written."""
-    urls = [u for u in URL_RE.findall(r["seen"]) if not _is_search(u)]
-    if not _is_search(r["address"]) and "?" not in r["address"]:
-        urls += URL_RE.findall(r["address"])
-    return urls
+    urls = [u for u in URL_RE.findall(r["seen"]) if not is_search(u)]
+    if r["address"].startswith("http") and not is_search(r["address"]):
+        urls.append(r["address"])
+    return [u for u in urls if address(u)]
 
 
 def _named(key, low):
-    """key occurs in the report as a whole address or name, not as the start of a longer one."""
-    return bool(key) and re.search(r"(?<![\w.-])" + re.escape(key) + r"(?![\w-])", low) is not None
+    """A place's name occurs in the report as whole words."""
+    return bool(key) and re.search(r"(?<![\w-])" + re.escape(key) + r"(?![\w-])", low) is not None
 
 
-def _found_in(r, low):
-    keys = []
-    for u in finding_links(r):
-        n = _norm(u)
-        keys.append(n)
-        if "?" in n:
-            path, query = n.split("?", 1)
-            if "/" in path and all(TRACKING.match(p.split("=")[0]) for p in query.split("&") if p):
-                keys.append(path)           # the same page without its tracking tail
+def _found_in(r, links, domains):
+    if any(address(u) in links for u in finding_links(r)):
+        return True
     m = re.search(r"/domain/([a-z0-9.-]+)$", r["address"].lower())
-    if m:
-        keys.append(m.group(1))                     # a domain may be cited by its name alone
-    return any(_named(k, low) for k in keys)
+    return bool(m) and m.group(1) in domains          # a domain may be cited by its name alone
 
 
 def planned_rows(header_args):
@@ -482,8 +516,6 @@ def planned_rows(header_args):
 def verify(ledger_path, report_path=None):
     """Returns (problems, tally_line). Each problem says what to do now."""
     try:
-        if os.path.getsize(ledger_path) > MAX_LEDGER:
-            return ["%s is too large to be a ledger" % ledger_path], ""
         planned, rows = read_ledger(ledger_path)
     except (OSError, UnicodeDecodeError, ValueError) as e:
         return ["cannot read the ledger %s (%s)" % (ledger_path, str(e)[:120])], ""
@@ -562,14 +594,12 @@ def verify(ledger_path, report_path=None):
             tally += "\nReady lines for the report's 'Not checked' section (paste them as they are):\n" + block
         return problems, tally
     try:
-        if os.path.getsize(report_path) > MAX_REPORT:
-            raise OSError("larger than 5 MB")
-        with open(report_path, encoding="utf-8") as fh:
-            report = fh.read()
+        report = read_text(report_path, MAX_REPORT)
     except (OSError, UnicodeDecodeError) as e:
         return problems + ["cannot read the report %s (%s): save the draft answer to a file first" % (report_path, e)], tally
     low = re.sub(r"https?://(www\.)?", "", report.lower())
-    missing = [r for r in found if finding_links(r) and not _found_in(r, low)]
+    links, domains = report_addresses(report)
+    missing = [r for r in found if finding_links(r) and not _found_in(r, links, domains)]
     if missing:
         problems.append("%d namesake(s) in the ledger are not in the report. Add each with its link (one row in the "
                         "'What was found' table, even for another line of business: risk Low; a registered domain "
@@ -578,9 +608,9 @@ def verify(ledger_path, report_path=None):
                            finding_links(r)[0]) for r in missing)))
     nc_missing = []
     for r in nc:
-        u = URL_RE.search(r["address"])     # by its own name or its whole address: a host shared with another
-        keys = ([_norm(u.group(0))] if u else []) + [r["place"].lower()]     # place (two countries' stores) names neither
-        if not any(_named(k, low) for k in keys):
+        u = address(r["address"]) if r["address"].startswith("http") else None
+        # by its own name or its whole address: a site shared with another place (two countries' stores) names neither
+        if not (_named(r["place"].lower(), low) or (u is not None and u in links)):
             nc_missing.append(r)
     if nc_missing:
         problems.append("%d place(s) not checked are not named in the report. Paste these lines under 'Not checked':\n%s"

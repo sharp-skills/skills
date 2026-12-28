@@ -10,7 +10,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${SKILL_ROOT:-$HERE/..}"
 S="$ROOT/scripts"
 PY="${PYTHON:-python3}"
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/tm-selftest.XXXXXX")"
+# Without a temp folder of its own the test stops: an empty $TMP would send its files to "/".
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/tm-selftest.XXXXXX")" || { echo "selftest: cannot create a temp folder (TMPDIR=${TMPDIR:-/tmp})"; exit 2; }
+[ -n "$TMP" ] && [ -d "$TMP" ] || { echo "selftest: no temp folder"; exit 2; }
 trap 'rm -rf "$TMP"' EXIT
 pass=0; fail=0; skip=0
 
@@ -28,6 +30,13 @@ except subprocess.TimeoutExpired:
     sys.exit(124)' "$@"
 }
 same() { cmp -s "$1" "$2"; }   # same <file> <file>
+# Paths reach the commands below as arguments, never pasted into a shell string: a folder name with a
+# quote or a semicolon in it must not change what runs.
+count_le() { [ "$(grep -c -- "$2" "$1")" -le "$3" ]; }             # count_le <file> <pattern> <n>
+count_is() { [ "$(grep -cE -- "$2" "$1")" = "$3" ]; }              # count_is <file> <pattern> <n>
+row_has() { grep -- "$2" "$1" | grep -q -- "$3"; }                 # row_has <file> <row pattern> <text>
+first_is() { grep -n -- "$2" "$1" | head -1 | grep -q -- "$3"; }   # first_is <file> <pattern> <text>
+before() { [ "$(grep -n -- "$2" "$1" | head -1 | cut -d: -f1)" -lt "$(grep -n -- "$3" "$1" | head -1 | cut -d: -f1)" ]; }
 lacks() { # lacks <label> <text> : last output must NOT contain text (expect ... grep on out.txt would
   # empty the file before reading it and always pass)
   if grep -q -- "$2" "$TMP/out.txt"; then fail=$((fail+1)); echo "WRONG $1: output has '$2'"
@@ -49,8 +58,8 @@ has "      warns about countries the skill did not research" "not researched by 
 has "      tells the agent to run variants itself" "Variants to RUN yourself"
 has "      and to try a second route on a tool failure" "try once more with the page-fetch tool"
 cp "$TMP/out.txt" "$TMP/plan.txt"
-expect 0 "      first block is the own-market one, registers second" sh -c "grep -n 'FIRST\\|THEN the registers' '$TMP/plan.txt' | head -1 | grep -q FIRST"
-expect 0 "      at most ten US register queries, plus the dead-mark one" sh -c "test \$(grep -c 'LD:\\|DS:' '$TMP/plan.txt') -le 11"
+expect 0 "      first block is the own-market one, registers second" first_is "$TMP/plan.txt" 'FIRST\|THEN the registers' FIRST
+expect 0 "      at most ten US register queries, plus the dead-mark one" count_le "$TMP/plan.txt" 'LD:\|DS:' 11
 expect 0 "      log rows start as 'not run'" grep -q "not run" "$TMP/log.csv"
 expect 2 "bad:  name with no letters is refused" "$PY" "$S/variants.py" "!!!"
 expect 2 "bad:  class 46 does not exist" "$PY" "$S/variants.py" "Acme" --classes 46
@@ -108,7 +117,7 @@ has "      sites that refuse are for the person" "producthunt.com/search?q=brigh
 cp "$TMP/out.txt" "$TMP/plan2.txt"
 expect 1 "      1: no OR-joined query" grep -q '" OR "' "$TMP/plan2.txt"
 expect 1 "      1: no lowercased quoted web query" grep -q 'web search.*"bright harbour"' "$TMP/plan2.txt"
-expect 0 "      7: at most 12 addresses to open, web searches apart" sh -c "test \$(grep -c '^? | [^|]* | http' '$TMP/ledger.txt') -le 12"
+expect 0 "      7: at most 12 addresses to open, web searches apart" count_le "$TMP/ledger.txt" '^? | [^|]* | http' 12
 expect 0 "good: 1: a name typed in lowercase is searched with a capital" "$PY" "$S/variants.py" "kwikfix" --kind software --countries uk
 has "      capitalised" '[ 1] web search, the name alone     "Kwikfix"'
 expect 0 "      register syntax stays lowercase" "$PY" "$S/variants.py" "Kwikfix" --countries us
@@ -118,7 +127,7 @@ has "      both classes used" "IC:(009 042)"
 expect 0 "good: 5: commas and spaces mixed" "$PY" "$S/variants.py" "Kwikfix" --classes "9, 42" 35 --countries us
 has "      three classes" "CC:009 OR CC:042 OR CC:035"
 expect 2 "bad:  5: a class that is not a number" "$PY" "$S/variants.py" "Kwikfix" --classes nine
-expect 0 "      at most 15 lines to do, web searches included" sh -c "test \$(grep -c '^? | ' '$TMP/ledger.txt') -le 15"
+expect 0 "      at most 15 lines to do, web searches included" count_le "$TMP/ledger.txt" '^? | ' 15
 expect 0 "      refusing sites start as 'not checked' with the reason" grep -q "^not checked | Product Hunt | .* | for the person to open" "$TMP/ledger.txt"
 expect 2 "bad:  will not overwrite an existing ledger" "$PY" "$S/variants.py" "Bright Harbour" --kind software --ledger "$TMP/ledger.txt"
 expect 0 "good: a name typed in one piece with capitals is searched both ways" "$PY" "$S/variants.py" "BrightHarbour" --kind software --countries uk
@@ -226,7 +235,9 @@ has "      prints the query" '"Bright Harbour"'
 expect 1 "red:  4: nothing read at all" "$PY" "$S/variants.py" --verify "$TMP/led-allnc.txt"
 expect 0 "good: 4: the same ledger passes only with the plain 'no tools' line" "$PY" "$S/variants.py" --verify "$TMP/led-notools.txt"
 has "      and asks for the 'analysis only' title" "analysis only"
-expect 0 "good: 7: a domain cited by its name alone counts as named" sh -c "sed 's#^none | .com domain | \\(.*\\) | .*#found | .com domain | \\1 | registered 2019#' '$TMP/led-good.txt' > '$TMP/led-dom.txt'; sed 's#^No company of this name#Domains: brightharbour.com registered 2019. No company of this name#' '$TMP/rep-good.md' > '$TMP/rep-dom.md'; '$PY' '$S/variants.py' --verify '$TMP/led-dom.txt' '$TMP/rep-dom.md'"
+sed 's#^none | .com domain | \(.*\) | .*#found | .com domain | \1 | registered 2019#' "$TMP/led-good.txt" > "$TMP/led-dom.txt"
+sed 's#^No company of this name#Domains: brightharbour.com registered 2019. No company of this name#' "$TMP/rep-good.md" > "$TMP/rep-dom.md"
+expect 0 "good: 7: a domain cited by its name alone counts as named" "$PY" "$S/variants.py" --verify "$TMP/led-dom.txt" "$TMP/rep-dom.md"
 expect 0 "good: ledger alone passes, with a note that the report was not checked" "$PY" "$S/variants.py" --verify "$TMP/led-good.txt"
 has "      note" "no report was given"
 has "      7: prints the ready 'Not checked' lines" "- Gumroad shop: https://brightharbour.gumroad.com (timed out twice)"
@@ -246,7 +257,8 @@ expect 2 "bad:  a sixth extension does not exist" "$PY" "$S/fees.py" --classes 1
 expect 2 "bad:  a negative count" "$PY" "$S/fees.py" --classes 2 --us-intent-to-use --us-extensions -1
 
 echo "== 2.3.0: what was removed stays removed"
-expect 0 "only three scripts are left" sh -c "[ \"\$(ls '$S' | tr '\n' ' ')\" = 'fees.py places.py variants.py ' ]"
+ls "$S" | tr '\n' ' ' > "$TMP/scripts.txt"
+expect 0 "only three scripts are left" grep -qx "fees.py places.py variants.py " "$TMP/scripts.txt"
 "$PY" - "$ROOT" >"$TMP/promises.txt" 2>&1 <<'PYEOF6'
 import glob, os, re, sys
 root = sys.argv[1]
@@ -289,10 +301,8 @@ expect 0 "5: the same rule in the US reference" grep -q "All characters in that 
 expect 0 "      and in the cost table" grep -q "counting everything in that class, ID Manual entries included" "$ROOT/references/costs-and-timelines.md"
 expect 0 "4: every class, in the US reference" grep -q "every active class in the application" "$ROOT/references/filing-us.md"
 # -- 6, 7, 8: rules in the text
-expect 0 "6: Madrid refusal: six months from the date sent to WIPO" grep -q "sent to WIPO (mailing date)" "$ROOT/references/filing-us.md"
-expect 0 "      same in the deadline table" grep -q "sent to WIPO" "$ROOT/references/after-filing.md"
-expect 0 "      periods run from the date on the notice, not the day it arrived" grep -q "never from the day the letter reached the person" "$ROOT/references/after-filing.md"
-expect 0 "7: UK opposition: a third month after a TM7A" grep -q "TM7A" "$ROOT/references/filing-uk.md"
+expect 0 "6: Madrid refusal: the starting date is the one sent to WIPO, taken from the refusal" grep -q "the date the refusal was sent to WIPO, not the date it arrived" "$ROOT/references/filing-us.md"
+expect 0 "7: UK opposition: a TM7A can lengthen it" grep -q "TM7A" "$ROOT/references/filing-uk.md"
 expect 0 "      same in the deadline table" grep -q "TM7A" "$ROOT/references/after-filing.md"
 expect 0 "      and in the timeline" grep -q "TM7A" "$ROOT/references/costs-and-timelines.md"
 expect 0 "8: US attorney on the Madrid route: from the first refusal" grep -q "at the time of any provisional (or other) refusal" "$ROOT/references/filing-us.md"
@@ -421,7 +431,8 @@ has "      named, not counted" "| Gumroad shop | https://brightharbour.gumroad.c
 expect 1 "11: naming the US store does not cover the unread UK store" "$PY" "$S/variants.py" --verify "$TMP/led-two.txt" "$TMP/rep-two-silent.md"
 has "      the UK store is asked for by name" "- App Store GB: https://itunes.apple.com/search?term=bright+harbour&country=gb"
 expect 0 "      named in the report, it passes" "$PY" "$S/variants.py" --verify "$TMP/led-two.txt" "$TMP/rep-two-named.md"
-expect 2 "11: a ledger without its plan line cannot be checked" sh -c "grep -v '^# args: ' '$TMP/led-good.txt' > '$TMP/led-noargs.txt'; '$PY' '$S/variants.py' --verify '$TMP/led-noargs.txt'"
+grep -v '^# args: ' "$TMP/led-good.txt" > "$TMP/led-noargs.txt"
+expect 2 "11: a ledger without its plan line cannot be checked" "$PY" "$S/variants.py" --verify "$TMP/led-noargs.txt"
 # -- every command the references show can be run
 "$PY" - "$ROOT" "$TMP" "$PY" <<'PYEOF5' >"$TMP/examples.txt" 2>&1
 import glob, os, re, shlex, subprocess, sys
@@ -446,8 +457,107 @@ for path in sorted(glob.glob(root + "/references/*.md")) + [root + "/SKILL.md"]:
             print("does not run (%s): %s  [exit %d] %s" % (os.path.basename(path), cmd, r.returncode, r.stdout.decode("utf-8", "replace").strip().splitlines()[-1][:120]))
 print("examples run: %d, broken: %d" % (n, bad))
 PYEOF5
-expect 0 "every script command shown in the references and SKILL.md runs" sh -c "tail -1 '$TMP/examples.txt' | grep -q 'broken: 0' && ! tail -1 '$TMP/examples.txt' | grep -q 'run: 0,'"
+expect 0 "every script command shown in the references and SKILL.md runs" grep -qE "^examples run: [1-9][0-9]*, broken: 0$" "$TMP/examples.txt"
 sed 's/^/        /' "$TMP/examples.txt"
+
+echo "== 2.4.0: no deadline anywhere; findings of the third review (each check fails on 2.3.0)"
+# A deadline is any count of days, weeks, months or years. The pattern is general; the exceptions are
+# the two lines that quote the UK office's usual processing time, which creates no duty, with its link.
+"$PY" - "$ROOT" >"$TMP/deadlines.txt" 2>&1 <<'PYEOF8'
+import glob, re, sys
+root = sys.argv[1]
+num = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|eighteen|twenty|thirty|sixty|ninety|a|few|several)"
+pat = re.compile(r"\b%s(?:\s*(?:-|to|or|and)\s*%s)?[\s-]*(?:calendar |working |business )?(?:day|week|month|year)s?\b"
+                 r"|\b(?:first|second|third|fourth|fifth|sixth|ninth|tenth) (?:day|week|month|year)\b|\byears? \d|\b\d+(?:st|nd|rd|th) (?:day|month|year)\b"
+                 % (num, num), re.I)
+allowed = ('"usually takes around 3 to 4 months"', '"may take a number of months"', "used for years")
+bad = 0
+files = [root + "/SKILL.md"] + sorted(glob.glob(root + "/references/*.md") + glob.glob(root + "/assets/*.md") + glob.glob(root + "/scripts/*.py"))
+for path in files:
+    for n, line in enumerate(open(path, encoding="utf-8"), 1):
+        for a in allowed:
+            line = line.replace(a, "")
+        for m in pat.finditer(line):
+            bad += 1
+            print("%s:%d: %s" % (path.split("/")[-2] + "/" + path.split("/")[-1], n, line[max(0, m.start() - 40):m.end() + 20].strip()))
+print("deadline figures left: %d in %d files" % (bad, len(files)))
+PYEOF8
+expect 0 "no count of days, weeks, months or years is left in SKILL.md, references, form or scripts" grep -q "^deadline figures left: 0 in" "$TMP/deadlines.txt"
+grep -v "^deadline figures left: 0" "$TMP/deadlines.txt" | head -12 | sed 's/^/        /'
+expect 0 "      fees.py prints none either" "$PY" "$S/fees.py" --classes 2 --us-intent-to-use
+lacks "      no period in its output" "[0-9] months\|[0-9] years\|years [0-9]\|month of filing"
+has "      says where due dates are read" "gives no dates"
+expect 0 "      the rule for 'what is my deadline' is in the job table" row_has "$ROOT/SKILL.md" '^| Cost or deadline' 'quoted from its page opened now, or "not read"'
+expect 0 "      and spelt out in the reference" grep -q "This skill gives no deadline figures" "$ROOT/references/after-filing.md"
+lacks_file() { ! grep -q -- "$2" "$1"; }
+expect 0 "      SKILL.md no longer promises deadlines in its description" lacks_file "$ROOT/SKILL.md" "official fees, deadlines"
+# -- 5: only regular files are read
+# Only /dev/null (always empty) and a pipe nobody writes to are used here: nothing endless is ever
+# read, so these checks cannot fill memory or disk on any version of the scripts; 5 seconds at most each.
+expect 2 "5: a device is not read as a ledger" within 5 "$PY" "$S/variants.py" --verify /dev/null
+has "      says why" "not a regular file"
+expect 1 "5: nor as a report" within 5 "$PY" "$S/variants.py" --verify "$TMP/led-good.txt" /dev/null
+has "      says why" "not a regular file"
+expect 2 "5: nor as a query log" within 5 "$PY" "$S/variants.py" --check /dev/null
+has "      says why" "not a regular file"
+if mkfifo "$TMP/pipe" 2>/dev/null; then
+  expect 2 "5: a pipe nobody writes to does not hang the check" within 5 "$PY" "$S/variants.py" --verify "$TMP/pipe"
+fi
+# -- 6, 7: links are compared as addresses, part by part
+"$PY" - "$TMP" <<'PYEOF9'
+import sys
+tmp = sys.argv[1]
+good = open(tmp + "/led-good.txt", encoding="utf-8").read()
+rep = open(tmp + "/rep-good.md", encoding="utf-8").read()
+def case(name, link, cited):
+    open(tmp + "/led-%s.txt" % name, "w", encoding="utf-8").write(good + "found | a web result | seen in a web search | Example, %s\n" % link)
+    open(tmp + "/rep-%s.md" % name, "w", encoding="utf-8").write(rep + "\nAlso: %s\n" % cited)
+case("searchlight", "https://searchlight.com", "https://searchlight.com")
+case("searchkit", "https://github.com/searchkit/searchkit", "https://github.com/searchkit/searchkit")
+case("au", "https://example.com", "https://example.com.au")
+case("blog", "https://example.com/shop", "https://example.com/shop/blog")
+case("query", "https://play.google.com/store/apps/details?id=com.example.one", "https://play.google.com/store/apps/details?id=com.example.two")
+case("same", "https://www.Example.com/shop/", "http://example.com/shop?utm_source=x")
+PYEOF9
+expect 0 "6: a site called searchlight.com is a page, not a search" "$PY" "$S/variants.py" --verify "$TMP/led-searchlight.txt" "$TMP/rep-searchlight.md"
+expect 0 "6: so is github.com/searchkit/searchkit" "$PY" "$S/variants.py" --verify "$TMP/led-searchkit.txt" "$TMP/rep-searchkit.md"
+expect 1 "7: example.com.au does not stand for example.com" "$PY" "$S/variants.py" --verify "$TMP/led-au.txt" "$TMP/rep-au.md"
+expect 1 "7: /shop/blog does not stand for /shop" "$PY" "$S/variants.py" --verify "$TMP/led-blog.txt" "$TMP/rep-blog.md"
+expect 1 "7: another app id is another page" "$PY" "$S/variants.py" --verify "$TMP/led-query.txt" "$TMP/rep-query.md"
+expect 0 "      the same page written a little differently still counts" "$PY" "$S/variants.py" --verify "$TMP/led-same.txt" "$TMP/rep-same.md"
+expect 1 "6, 7: the scripts compare no address as a piece of text" grep -nE "_norm\(|in low for|\"/search\" in" "$S/places.py"
+# -- 8: a site that does not answer is never 'none'
+"$PY" - "$S" >"$TMP/hints.txt" 2>&1 <<'PYEOF10'
+import re, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import places
+bad = 0
+for key, (label, url, none) in sorted(places.P.items()):
+    head = none.split(";")[0] + (none.split("=")[0] if "= not checked" not in none else "")
+    for part in none.split(";"):
+        if re.search(r"does not load|no answer|time[sd]? ?out|unreachable|fails?\b|error", part, re.I) and "not checked" not in part:
+            bad += 1
+            print("%s: 'none' hint covers a failure: %s" % (key, part.strip()))
+print("failure read as none: %d of %d hints" % (bad, len(places.P)))
+PYEOF10
+expect 0 "8: no 'none' hint covers a site that failed to answer" grep -q "^failure read as none: 0 of" "$TMP/hints.txt"
+grep -v "^failure read as none: 0" "$TMP/hints.txt" | sed 's/^/        /'
+expect 0 "      the plan says so for the person's own site" "$PY" "$S/variants.py" "Bright Harbour" --kind software --countries uk
+has "      not checked" "no answer or a timeout = not checked"
+# -- 9, 10: two statements
+expect 0 "9: the US image search is offered to a person with an account" grep -q "trademark-search-system-updates" "$ROOT/references/search-image.md"
+expect 0 "      the old 'no image query' line is gone" lacks_file "$ROOT/references/search-image.md" "has no image query"
+expect 0 "10: a descriptive name: 'hard to own', with the exception and its source" grep -q "1052(f)" "$ROOT/references/assess.md"
+expect 0 "      'nobody can own it' is gone" lacks_file "$ROOT/references/assess.md" "nobody can own it"
+# -- 11, 12, 13
+expect 0 "11: the fuzz starts children without code between fork and exec" lacks_file "$HERE/fuzz.py" "preexec_fn"
+printf 'date_run,source,query_or_image,filters,total_results,results_opened,status,notes\n2026-12-28,web,q,,\xc2\xb2,1,run,\n' > "$TMP/log-sup.csv"
+expect 1 "12: a superscript digit in a count is a log error, not a crash" "$PY" "$S/variants.py" --check "$TMP/log-sup.csv"
+has "      says which line" "needs the result count"
+expect 0 "13: register terms are lowercase for a name with an accent too" "$PY" "$S/variants.py" "Café Luna" --countries us
+has "      contains-query" "CM:*caféluna* AND LD:true"
+has "      while the web search keeps the capitals" '"Café Luna"'
 
 echo "== damaged and random inputs (examples/fuzz.py)"
 expect 0 "every script either works or refuses with a message: no traceback, hang, stray write or changed input" "$PY" "$HERE/fuzz.py" --scripts "$S"
@@ -455,27 +565,29 @@ sed -n '1p;$p' "$TMP/out.txt" | sed 's/^/        /'
 
 echo "== the fixed report form"
 F="$ROOT/assets/report-form.md"
-expect 0 "form has its five sections in order" sh -c "grep -n '^## ' '$F' | cut -d' ' -f2 | tr -d '\n' | grep -q '^1.2.3.4.5.$'"
+grep '^## ' "$F" | cut -d' ' -f2 | tr -d '\n' > "$TMP/sections.txt"
+expect 0 "form has its five sections in order" grep -q '^1.2.3.4.5.$' "$TMP/sections.txt"
 expect 0 "hits table asks for number, owner, status, classes, link" grep -q "| Name | Where found | Record no. | Owner | Status | Classes / goods | Link | Opened or quoted | Risk |" "$F"
 expect 0 "searches table present" grep -q "| Query | Where | Result |" "$F"
 expect 0 "SKILL.md requires the form" grep -q "assets/report-form.md\`: required" "$ROOT/SKILL.md"
 K="$ROOT/SKILL.md"
-expect 0 "SKILL.md: the job table has its seven rows" sh -c "[ \$(grep -cE '^\| (Name or logo check|Judge hits handed over|Out-of-date hit|Descriptive name; filing plan|\"Just confirm it\", in a hurry|Cost or deadline|Filing pack) \|' '$K') = 7 ]"
-expect 0 "      the table comes before the order of work" sh -c "[ \$(grep -n '^## Which job is this' '$K' | cut -d: -f1) -lt \$(grep -n '^## Order of work' '$K' | cut -d: -f1) ]"
-expect 0 "      only the first row names the form" sh -c "[ \$(grep -c '^| .*report-form' '$K') = 1 ]"
+expect 0 "SKILL.md: the job table has its seven rows" count_is "$K" '^\| (Name or logo check|Judge hits handed over|Out-of-date hit|Descriptive name; filing plan|"Just confirm it", in a hurry|Cost or deadline|Filing pack) \|' 7
+expect 0 "      the table comes before the order of work" before "$K" '^## Which job is this' '^## Order of work'
+expect 0 "      only the first row names the form" count_is "$K" '^\| .*report-form' 1
 expect 0 "      a requested length wins" grep -q "length the person asked for always wins" "$K"
-expect 0 "      US attorney point is in the plan row" sh -c "grep '^| Descriptive name' '$K' | grep -q 'US-licensed attorney'"
-expect 0 "      statement-of-use fee is in the plan row" sh -c "grep '^| Descriptive name' '$K' | grep -q 'statement of use'"
-expect 0 "      logo application point is in the plan row" sh -c "grep '^| Descriptive name' '$K' | grep -q 'protects the picture'"
-expect 0 "      deciding hit: live record and site, in the judging row" sh -c "grep '^| Judge hits' '$K' | grep -q 'live record'"
+expect 0 "      US attorney point is in the plan row" row_has "$K" '^| Descriptive name' 'US-licensed attorney'
+expect 0 "      statement-of-use fee is in the plan row" row_has "$K" '^| Descriptive name' 'statement of use'
+expect 0 "      logo application point is in the plan row" row_has "$K" '^| Descriptive name' 'protects the picture'
+expect 0 "      deciding hit: live record and site, in the judging row" row_has "$K" '^| Judge hits' 'live record'
 expect 0 "      last step: reread for contradictions" grep -q "Last step, every job: reread once" "$K"
-expect 0 "      the 44(e) basis the table names is in the US reference with its official page" sh -c "grep -q '§44(e)' '$ROOT/references/filing-us.md' && grep -q 'uspto.gov/trademarks/apply/basis' '$ROOT/references/filing-us.md'"
+expect 0 "      the 44(e) basis the table names is in the US reference" grep -q '§44(e)' "$ROOT/references/filing-us.md"
+expect 0 "      with its official page" grep -q 'uspto.gov/trademarks/apply/basis' "$ROOT/references/filing-us.md"
 expect 0 "      ordinary procedure dates: explained in assess.md with a source" grep -q "Ordinary procedure is not a warning sign" "$ROOT/references/assess.md"
-expect 0 "      SKILL.md has not grown (v2.0.0 was 9,274 bytes)" sh -c "[ \$(wc -c < '$K') -le 9274 ]"
+expect 0 "      SKILL.md has not grown (v2.0.0 was 9,274 bytes)" test "$(wc -c < "$K")" -le 9274
 expect 0 "      step 1: every address on the plan" grep -q "every address it lists" "$K"
 expect 0 "      'none' names its limit" grep -q '"None" always names its limit' "$K"
 expect 0 "      the final check is the last step of a name check" grep -q "variants.py --verify <ledger> <draft>" "$K"
-expect 0 "      version 2.3.0" grep -q 'version: "2.3.0"' "$K"
+expect 0 "      version 2.4.0" grep -q 'version: "2.4.0"' "$K"
 expect 0 "      2: asking for a check is the consent to look the name up" grep -q "Asking for a check is the consent to look the name up" "$K"
 expect 0 "      2: ask-first kept for artwork, posting, paid services, confidential names" grep -q "uploading unreleased artwork, posting anywhere, a paid or account service, or if the person called the name confidential" "$K"
 expect 1 "      2: the old blanket ask-first rule is gone" grep -q "Ask before sending an unreleased name" "$K"
