@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Example of a mark that fails at 16 px: hairline ring and a pinhole</title>
+  <path fill="#111111" fill-rule="evenodd" d="M32 4a28 28 0 1 0 0 56a28 28 0 1 0 0-56zm0 1.2a26.8 26.8 0 1 1 0 53.6a26.8 26.8 0 1 1 0-53.6z"/>
+  <path fill="#111111" fill-rule="evenodd" d="M20 20h24v24h-24zm11 11v2h2v-2z"/>
+</svg>

@@ -39,7 +39,7 @@ curl -sL --create-dirs https://raw.githubusercontent.com/sharp-skills/skills/mai
 
 Replace `tool-call-validator` with the skill name you want to install.
 
-Skills that ship with `scripts/`, `references/` or `examples/` (see the collections
+Skills that ship with `scripts/`, `references/` or `examples/` (see the lists
 below) need the whole folder, not just `SKILL.md` — clone the repo and copy
 `skills/<name>/` into your agent's skills directory.
 
@@ -50,6 +50,19 @@ Some skills are built as a set and audited together:
 | Collection | Skills | What it is |
 |---|---|---|
 | [multi-agent-engineering](bundles/multi-agent-engineering/README.md) | 25 | Building and operating production multi-agent systems. Every skill ships a runnable checker, offline fixtures and a self-test; two end-to-end demos wire them together. `sh bundles/multi-agent-engineering/bundle_check.sh` audits the whole set. |
+
+## Single skills
+
+| Skill | What it does |
+|---|---|
+| [trademark-screening](skills/trademark-screening/SKILL.md) | Checks whether a brand name or logo is already in use (web, app stores, company registers, domains, trade mark registers), says what could not be checked, and prepares UK, US, EU and Madrid filing packs. A screening, not legal advice. It opens many pages: in our tests one name check cost about $0.17 on Claude Haiku, $0.79 on Sonnet and $1.39 on Opus. |
+
+It needs the whole folder:
+
+```bash
+git clone --depth 1 https://github.com/sharp-skills/skills sharp-skills
+mkdir -p .claude/skills && cp -R sharp-skills/skills/trademark-screening .claude/skills/
+```
 
 ## Contributing
 

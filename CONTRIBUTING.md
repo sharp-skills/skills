@@ -218,6 +218,7 @@ git commit -m "Add use case: your-slug"
 | `storage` | Files, object storage, CDN |
 | `productivity` | Git, CLI tools, workflow |
 | `content` | Email, SMS, notifications |
+| `legal` | Trade marks, licences, compliance |
 
 ---
 
