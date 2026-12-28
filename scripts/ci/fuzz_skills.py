@@ -119,6 +119,8 @@ def _fuzz_record():
             name = os.path.basename(path) or "x"
             if inside(path):
                 refs.append({"i": i, "prefix": prefix, "in": os.path.relpath(path, skill), "abs": os.path.isabs(val)})
+            elif not val.strip("./"):       # "..", "/": a word like any other here, not a folder to carry along
+                continue
             elif os.path.isfile(path) or (os.path.isdir(path) and small(path)):
                 dest = os.path.join(box, "ext", str(i))
                 os.makedirs(dest)
