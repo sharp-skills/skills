@@ -1,0 +1,54 @@
+name: Code safety
+
+# Two checks of the code that ships inside skills: known dangerous patterns (Semgrep) and damaged input
+# (scripts/ci/fuzz_skills.py). Weekly as well, because Semgrep's rules are updated without a change here.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    name: Dangerous code (Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Semgrep from the pinned list (checksums verified)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/semgrep"
+          "$RUNNER_TEMP/semgrep/bin/pip" install --quiet --require-hashes --no-deps --only-binary :all: \
+            -r scripts/ci/semgrep-requirements.txt
+      - name: Scan
+        run: SEMGREP="$RUNNER_TEMP/semgrep/bin/semgrep" sh scripts/ci/semgrep_check.sh
+
+  fuzz:
+    name: Damaged input (every skill script)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Fixed seed, the same on every run
+        run: python3 scripts/ci/fuzz_skills.py --seed 1
+      - name: New seed every week
+        if: github.event_name == 'schedule'
+        env:
+          SEED: ${{ github.run_number }}
+        run: python3 scripts/ci/fuzz_skills.py --seed "$SEED" --rounds 40

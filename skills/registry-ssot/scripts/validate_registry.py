@@ -194,4 +194,9 @@ EXAMPLES
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
+        # One readable line instead of a traceback; exit 1 is this script's code for any error.
+        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
+        sys.exit(1)

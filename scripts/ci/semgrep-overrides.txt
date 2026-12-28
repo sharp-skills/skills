@@ -1,0 +1,5 @@
+# Semgrep 1.190.0 asks for older versions of these; the older ones have published vulnerabilities.
+# Delete a line once Semgrep itself allows the fixed version.
+mcp>=1.30.0,<2
+wcmatch>=13.0.2,<14
+starlette>=1.11.2

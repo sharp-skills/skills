@@ -248,4 +248,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
+        # A damaged config ends like an unreadable one (exit 2, loud). `hook` keeps failing open: run_hook
+        # catches its own errors before they get here.
+        print(f"ERROR: bad config or input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
+        sys.exit(2)

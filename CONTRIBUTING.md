@@ -29,6 +29,10 @@ A skill is **real** when:
 - Pre-Deploy Checklist reflects production experience
 - For a practice skill: the checker goes red on the bad fixture and green on the good one, and `examples/selftest.sh` proves it
 
+Scripts are checked like any other code. Every pull request runs Semgrep and `python3 scripts/ci/fuzz_skills.py`,
+which repeats the calls from your `examples/selftest.sh` with damaged input files. A script may refuse such input
+with its own message and exit code; a Python traceback, a hang or a silent pass fails the check.
+
 A skill is **not acceptable** when it contains:
 - `// TODO: ...` or placeholder comments
 - `require('jira')` / `require('algolia')` when no such npm package exists
