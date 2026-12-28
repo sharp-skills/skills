@@ -41,5 +41,22 @@ echo "$out" | grep -q "no JSON found" && echo "PASS  json re-ask cue given" || {
 python3 "$V" --schema no-such.json --output "$JV/out.clean.txt" >/dev/null 2>&1
 [ $? -eq 2 ] && echo "PASS  json missing schema -> exit 2" || { echo "FAIL  json input error"; fail=1; }
 
+# The exit code tells the caller whom to blame. Whatever is wrong with the MODEL'S OUTPUT is exit 1
+# (re-ask), also when the parser itself gives up: a number too long to read, nesting too deep, bytes
+# that are not UTF-8. Exit 2 stays reserved for the caller's own files (schema, spec).
+T=$(mktemp -d) || exit 2
+trap 'rm -rf "$T"' EXIT
+python3 -c "import sys; sys.stdout.write('{\"verdict\": \"approve\", \"score\": ' + '9' * 5000 + '}')" > "$T/huge-number.txt"
+python3 -c "import sys; sys.stdout.write('[' * 100000 + ']' * 100000)" > "$T/deep-nesting.txt"
+printf '{"verdict": "approve\377\376"}' > "$T/not-utf8.txt"
+for f in huge-number deep-nesting not-utf8; do
+  python3 "$V" --schema "$JV/out.schema.json" --output "$T/$f.txt" >/dev/null 2>&1; code=$?
+  [ $code -eq 1 ] && echo "PASS  json $f in the model's output -> exit 1 (re-ask)" || { echo "FAIL  json $f (got $code, want 1)"; fail=1; }
+done
+python3 "$P" --spec spec.json --output "$T/not-utf8.txt" >/dev/null 2>&1; code=$?
+[ $code -eq 1 ] && echo "PASS  prose not-utf8 in the model's output -> exit 1 (re-ask)" || { echo "FAIL  prose not-utf8 (got $code, want 1)"; fail=1; }
+python3 "$V" --schema "$T/huge-number.txt" --output "$JV/out.clean.txt" >/dev/null 2>&1; code=$?
+[ $code -eq 2 ] && echo "PASS  json the same damage in the schema -> exit 2 (caller's input)" || { echo "FAIL  json damaged schema (got $code, want 2)"; fail=1; }
+
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

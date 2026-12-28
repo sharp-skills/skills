@@ -27,5 +27,11 @@ python3 "$T" "write a blog post" --config triage-config.stall.json --check-regis
 python3 "$T" "anything" --config triage-config.json --llm-cmd /nonexistent-classifier >/dev/null 2>&1
 [ $? -eq 0 ] && echo "PASS  dead classifier fails soft to rules -> exit 0" || { echo "FAIL  fail-soft"; fail=1; }
 
+# red fixture: fake_classifier_malformed.py — a real template name, but "extra_groups" is a number.
+# fails because: without a shape check the answer crashes the resolver, and exit 2 here means
+# "config error" — the caller would go looking for a mistake in a config that is fine.
+out=$(python3 "$T" "anything" --config triage-config.json --llm-cmd "python3 fake_classifier_malformed.py" 2>/dev/null); code=$?
+[ $code -eq 0 ] && echo "$out" | grep -q '"source": "rules"' && echo "PASS  malformed classifier answer fails soft to rules -> exit 0" || { echo "FAIL  malformed classifier (got $code)"; fail=1; }
+
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

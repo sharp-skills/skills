@@ -1,22 +1,34 @@
 #!/usr/bin/env python3
-"""Feed damaged input to every skill script and fail on crashes and hangs.
+"""Feed damaged input to every skill script and fail on crashes, hangs and silent passes.
 
-Each skill's examples/selftest.sh is run once in a temporary copy while a python3
-shim records how it calls the skill's scripts. Those calls are then repeated with
-one input file damaged at a time. New skills are covered as soon as they have a
-self-test; nothing has to be registered here.
+Each skill's examples/selftest.sh is run once in a temporary copy. A recorder loaded into every
+Python process the self-test starts notes each call of a script under the skill's scripts/ folder:
+arguments, working directory, environment, standard input, the skill's files at that moment and
+every file named on the command line, including temporary ones outside the skill. Each call is
+then replayed in its own sandbox. First unchanged: the exit code must match the recorded one
+(otherwise the replay is not a faithful copy), and the files the script opens for reading are
+noted. Those files and standard input are its inputs; they are then damaged one at a time.
 
-A script may accept damaged input or refuse it with its own message and exit code.
-These are failures: a Python traceback, a run longer than the time limit, death by
-a signal, exit 0 without a warning on a JSON file that cannot be parsed. A traceback matters even in a checker: Python exits 1 on it, and 1 also
-means "violation found".
+Green means covered. Every file under skills/*/scripts/ must have at least one replayed call with
+an input to damage, or be listed with a reason in scripts/ci/fuzz-exceptions.txt. A skill with
+scripts and no self-test, a script the self-test never runs, a replay that does not match: all red.
+
+Failures of a damaged run:
+  - a Python traceback (Python exits 1 on it, and 1 also means "violation found");
+  - no answer within the time limit, or death by a signal;
+  - exit 0 when the damaged input can no longer be parsed (JSON, or JSON lines). This is judged
+    by parsing the damaged bytes here, never by words in the script's output. The two listed
+    exceptions: `fail-open` scripts, which must exit 0 on such input, and `accepts-unreadable`.
 
   python3 scripts/ci/fuzz_skills.py                      # all skills, seed 1
   python3 scripts/ci/fuzz_skills.py --only status-gates --seed 7 --rounds 40
 
-Standard library only, no network. Exit 0 = clean, 1 = failures, 2 = nothing was tested.
+Standard library only, no network, nothing written outside temporary folders.
+Exit 0 = clean and fully covered, 1 = failures, 2 = something was not tested.
 """
 import argparse
+import fnmatch
+import hashlib
 import json
 import os
 import random
@@ -28,48 +40,250 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-SHIM = """#!%s
-import json, os, sys
-with open(os.environ["FUZZ_LOG"], "a", encoding="utf-8") as fh:
-    fh.write(json.dumps({"cwd": os.getcwd(), "argv": sys.argv[1:]}) + "\\n")
-os.execv(%r, [%r] + sys.argv[1:])
-"""
-ODD = [None, True, 0, -1, 10 ** 30, 1.5, "", "\u0000", "é漢字", "../../x", [], {}, [[]], [None], {"": None}, "x" * 5000]
+EXCEPTIONS = "scripts/ci/fuzz-exceptions.txt"
+KINDS = ("not-fuzzed", "fail-open", "accepts-unreadable")
+ENV_SKIP = {"FUZZ_REC", "FUZZ_SKILL", "PYTHONPATH", "PWD", "OLDPWD", "SHLVL", "_"}
+ODD = [None, True, 0, -1, 10 ** 30, 1.5, "", "\u0000", "é漢字", "\ud800", "../../x", [], {}, [[]], [None],
+       {"": None}, "x" * 5000]
+
+# Loaded as sitecustomize by every Python process of a self-test or a replay. In a self-test a call of
+# a skill script is saved, then run as a child so that its exit code can be saved too. In a replay
+# with FUZZ_OPENED set, every file opened for reading is written to that log.
+RECORDER = r'''
+import os, sys
 
 
-UNREADABLE = ("not utf-8", "random bytes", "deep nesting")
+def _fuzz_opened():
+    log = os.environ.get("FUZZ_OPENED")
+    if not log:
+        return
+    fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+
+    def hook(event, args):
+        if event != "open" or not isinstance(args[0], (str, bytes)):
+            return
+        mode, flags = args[1], args[2] or 0
+        if (mode is None and flags & 3 != os.O_WRONLY) or (mode and ("r" in mode or "+" in mode)):
+            try:
+                os.write(fd, (os.path.realpath(os.fsdecode(args[0])) + "\n").encode("utf-8", "surrogateescape"))
+            except Exception:
+                pass
+    sys.addaudithook(hook)
 
 
-def record(skill, work, log):
-    """Run the self-test on a copy; return the calls it made to this skill's scripts."""
-    copy = work / skill.name
-    shutil.copytree(skill, copy)
-    env = dict(os.environ, FUZZ_LOG=str(log), PATH="%s%s%s" % (work / "bin", os.pathsep, os.environ["PATH"]))
-    code = subprocess.run(["sh", "examples/selftest.sh"], cwd=copy, env=env, stdin=subprocess.DEVNULL,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300).returncode
-    calls, seen = [], set()
-    for line in (log.read_text(encoding="utf-8").splitlines() if log.exists() else []):
-        call = json.loads(line)
-        cwd, argv = Path(call["cwd"]), call["argv"]
-        if not argv or not argv[0].endswith(".py"):
+def _fuzz_record():
+    out, skill = os.environ.get("FUZZ_REC"), os.environ.get("FUZZ_SKILL")
+    argv = list(getattr(sys, "argv", None) or [""])
+    if not out or not skill or not argv[0].endswith(".py"):
+        return
+    if not os.path.realpath(argv[0]).startswith(os.path.join(skill, "scripts") + os.sep):
+        return
+    import json, shutil, subprocess, time
+
+    def inside(path):
+        return path == skill or path.startswith(skill + os.sep)
+
+    def small(path):
+        count = 0
+        for _, _, names in os.walk(path):
+            count += len(names)
+            if count > 200:
+                return False
+        return True
+
+    box = os.path.join(out, "%020d-%d" % (time.time_ns(), os.getpid()))
+    os.makedirs(os.path.join(box, "ext"))
+    data = b""
+    try:
+        while True:
+            chunk = os.read(0, 1 << 16)
+            if not chunk:
+                break
+            data += chunk
+    except OSError:
+        pass
+    with open(os.path.join(box, "stdin"), "wb") as fh:
+        fh.write(data)
+    shutil.copytree(skill, os.path.join(box, "skill"), symlinks=True)
+    refs = []
+    for i, tok in enumerate(argv):
+        if i == 0:
             continue
-        script = (cwd / argv[0]).resolve()
-        if (copy / "scripts").resolve() not in script.parents or not script.exists():
-            continue
-        inputs = []
-        for arg in argv[1:]:
-            path = (cwd / arg).resolve() if len(arg) < 200 and "\n" not in arg else None
-            if path is None or copy.resolve() not in path.parents:
+        forms = [("", tok)]
+        if tok.startswith("-") and "=" in tok:
+            forms.append((tok[:tok.index("=") + 1], tok[tok.index("=") + 1:]))
+        for prefix, val in forms:
+            if not val or len(val) > 1000 or "\n" in val or "\0" in val:
                 continue
-            files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file()) if path.is_dir() else []
-            inputs += [f for f in files if f.suffix not in (".py", ".sh")]
-        key = (script, tuple(argv))
-        if inputs and key not in seen:
-            seen.add(key)
-            calls.append((cwd.resolve().relative_to(copy.resolve()), argv,
-                          sorted({f.relative_to(copy.resolve()) for f in inputs})))
-    return code, copy, calls
+            path = os.path.realpath(val)
+            name = os.path.basename(path) or "x"
+            if inside(path):
+                refs.append({"i": i, "prefix": prefix, "in": os.path.relpath(path, skill), "abs": os.path.isabs(val)})
+            elif os.path.isfile(path) or (os.path.isdir(path) and small(path)):
+                dest = os.path.join(box, "ext", str(i))
+                os.makedirs(dest)
+                if os.path.isdir(path):
+                    shutil.copytree(path, os.path.join(dest, name), symlinks=True)
+                else:
+                    shutil.copy2(path, os.path.join(dest, name))
+                refs.append({"i": i, "prefix": prefix, "ext": "%d/%s" % (i, name)})
+            elif os.path.isabs(val) and not os.path.exists(path) and os.path.isdir(os.path.dirname(path)):
+                refs.append({"i": i, "prefix": prefix, "new": name})
+            else:
+                continue
+            break
+    env = {k: v for k, v in os.environ.items() if k != "FUZZ_REC"}
+    with open(os.path.join(box, "stdin"), "rb") as fh:
+        rc = subprocess.run([sys.executable] + sys.orig_argv[1:], stdin=fh, env=env).returncode
+    meta = {"cwd": os.path.realpath(os.getcwd()), "pre": sys.orig_argv[1:len(sys.orig_argv) - len(argv)],
+            "argv": argv, "refs": refs, "rc": rc, "env": env}
+    with open(os.path.join(box, "meta.tmp"), "w", encoding="utf-8") as fh:
+        json.dump(meta, fh)
+    os.replace(os.path.join(box, "meta.tmp"), os.path.join(box, "meta.json"))
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(rc if rc >= 0 else 128 - rc)
+
+
+_fuzz_opened()
+_fuzz_record()
+'''
+
+
+def read_exceptions(root):
+    """Lines of `kind path [argument] [input=pattern] -- reason`. Returns (entries, problems)."""
+    entries, problems = [], []
+    path = root / EXCEPTIONS
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines() if path.exists() else [], 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        head, _, reason = line.partition(" -- ")
+        words = head.split()
+        only = [w[6:] for w in words[2:] if w.startswith("input=")]
+        words = [w for w in words if w not in ["input=" + o for o in only]]
+        if len(words) not in (2, 3) or len(only) > 1 or words[0] not in KINDS or not reason.strip() \
+                or (words[0] == "not-fuzzed" and (only or len(words) == 3)):
+            problems.append("%s:%d: expected `kind path [argument] [input=pattern] -- reason`, kind one of %s" % (
+                EXCEPTIONS, n, ", ".join(KINDS)))
+        elif not (root / words[1]).is_file():
+            problems.append("%s:%d: %s does not exist; delete the line" % (EXCEPTIONS, n, words[1]))
+        else:
+            entries.append({"kind": words[0], "path": words[1], "arg": words[2] if len(words) == 3 else None,
+                            "input": only[0] if only else None, "reason": reason.strip(), "text": head.strip()})
+    return entries, problems
+
+
+def files_under(path):
+    if path.is_file():
+        return [path]
+    return sorted(p for p in path.rglob("*") if p.is_file() and "__pycache__" not in p.parts) if path.is_dir() else []
+
+
+def record(skill, work, shell):
+    """Run the self-test on a copy of the skill; return (exit code, calls)."""
+    copy = Path(os.path.realpath(work / "copies" / skill.name))
+    shutil.copytree(skill, copy, symlinks=True)
+    rec = work / "calls" / skill.name
+    rec.mkdir(parents=True)
+    env = dict(os.environ, FUZZ_REC=str(rec), FUZZ_SKILL=str(copy),
+               PYTHONPATH=os.pathsep.join(filter(None, [str(work / "hook"), os.environ.get("PYTHONPATH")])))
+    try:
+        code = subprocess.run([shell, "examples/selftest.sh"], cwd=copy, env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300).returncode
+    except subprocess.TimeoutExpired:
+        code = 124
+    calls, seen = [], set()
+    for box in sorted(rec.iterdir()):
+        if not (box / "meta.json").exists():
+            continue
+        meta = json.loads((box / "meta.json").read_text(encoding="utf-8"))
+        script = Path(os.path.realpath(os.path.join(meta["cwd"], meta["argv"][0])))
+        cwd = os.path.relpath(meta["cwd"], copy)
+        stdin = (box / "stdin").read_bytes()
+        digest = hashlib.sha256(repr((str(script), meta["pre"], meta["argv"], cwd, stdin, [
+            (str(f.relative_to(box)), f.read_bytes()) for f in files_under(box / "skill") + files_under(box / "ext")
+        ])).encode()).hexdigest()
+        if digest in seen:
+            continue
+        seen.add(digest)
+        delta = {k: v.replace(str(copy), "{SKILL}") for k, v in meta["env"].items()
+                 if k not in ENV_SKIP and os.environ.get(k) != v}
+        calls.append({"skill": skill.name, "copy": str(copy), "box": box, "script": script.relative_to(copy).as_posix(),
+                      "cwd": cwd, "pre": meta["pre"], "argv": meta["argv"], "refs": meta["refs"], "rc": meta["rc"],
+                      "env": delta, "inputs": [], "stdin": stdin})
+    return code, calls
+
+
+def replay(call, limit, hook, damaged=None):
+    """Repeat one recorded call in a fresh sandbox. damaged = ((base, rel), bytes).
+    Returns (exit code or None, output, inputs it opened: only looked for when nothing is damaged)."""
+    with tempfile.TemporaryDirectory(prefix="fuzz-") as tmp:
+        tmp = Path(os.path.realpath(tmp))
+        skill = tmp / call["skill"]
+        shutil.copytree(call["box"] / "skill", skill, symlinks=True)
+        shutil.copytree(call["box"] / "ext", tmp / "ext", symlinks=True)
+        stdin = call["stdin"]
+        if damaged and damaged[0][0] == "stdin":
+            stdin = damaged[1]
+        elif damaged:
+            ((skill if damaged[0][0] == "skill" else tmp / "ext") / damaged[0][1]).write_bytes(damaged[1])
+        args = list(call["argv"])
+        if os.path.isabs(args[0]):
+            args[0] = str(skill / call["script"])
+        for ref in call["refs"]:
+            if "in" in ref and ref["abs"]:
+                args[ref["i"]] = ref["prefix"] + str(skill / ref["in"])
+            elif "ext" in ref:
+                args[ref["i"]] = ref["prefix"] + str(tmp / "ext" / ref["ext"])
+            elif "new" in ref:
+                (tmp / "new" / str(ref["i"])).mkdir(parents=True)
+                args[ref["i"]] = ref["prefix"] + str(tmp / "new" / str(ref["i"]) / ref["new"])
+        env = {k: v for k, v in os.environ.items() if k not in ("FUZZ_REC", "FUZZ_SKILL")}
+        env.update({k: v.replace("{SKILL}", str(skill)) for k, v in call["env"].items()})
+        if not damaged:
+            env.update(FUZZ_OPENED=str(tmp / "opened.log"),
+                       PYTHONPATH=os.pathsep.join(filter(None, [hook, env.get("PYTHONPATH")])))
+        try:
+            r = subprocess.run([sys.executable] + call["pre"] + args, cwd=skill / call["cwd"], input=stdin, env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=limit)
+        except subprocess.TimeoutExpired:
+            return None, "", []
+        inputs = set()
+        if not damaged and (tmp / "opened.log").exists():
+            for line in (tmp / "opened.log").read_text(encoding="utf-8", errors="surrogateescape").splitlines():
+                path = Path(line)
+                for base, top in (("skill", skill), ("ext", tmp / "ext")):
+                    if top in path.parents and path.is_file() and path.suffix not in (".py", ".sh", ".pyc") \
+                            and skill / "scripts" not in path.parents:
+                        inputs.add((base, path.relative_to(top).as_posix()))
+        if call["stdin"]:
+            inputs.add(("stdin", ""))
+        return r.returncode, r.stdout.decode("utf-8", "replace"), sorted(inputs)
+
+
+def parses(data, form):
+    try:
+        text = data.decode("utf-8")
+        if form == "json":
+            json.loads(text)
+        else:
+            for line in text.splitlines():
+                if line.strip() and not (form == "jsonl#" and line.lstrip().startswith("#")):
+                    json.loads(line)
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
+def form_of(raw, name):
+    """What the input was before the damage: 'json', 'jsonl' (one document per line), 'jsonl#' (a .jsonl file
+    with # comment lines) or None. None means free text or a fixture that was unreadable to begin with: there is
+    then no telling whether exit 0 is right, so no verdict is given on it."""
+    lines = name.endswith((".jsonl", ".ndjson"))
+    if not raw.strip():
+        return "jsonl" if lines else None
+    return next((form for form in (("jsonl", "jsonl#") if lines else ("json", "jsonl")) if parses(raw, form)), None)
 
 
 def swap_node(doc, rnd):
@@ -91,23 +305,38 @@ def swap_node(doc, rnd):
     return doc
 
 
+def huge_number(text):
+    """Valid JSON by the standard, but Python refuses to read an integer this long."""
+    digits = "9" * 5000
+    try:
+        doc = json.loads(text)
+    except (ValueError, RecursionError):
+        return digits
+    body = json.dumps(doc)
+    if isinstance(doc, dict):
+        return body[:-1] + (", " if doc else "") + '"n": ' + digits + "}"
+    if isinstance(doc, list):
+        return body[:-1] + (", " if doc else "") + digits + "]"
+    return digits
+
+
 def damage(raw, rnd):
     """Return (label, bytes). Half the time keep the JSON valid, so checks past the parser are reached."""
     text = raw.decode("utf-8", "replace")
+    lines = text.splitlines()
+    good = [i for i, l in enumerate(lines) if l.strip()[:1] in ("{", "[")]
     if rnd.random() < 0.6:
         try:
             return "node swapped", json.dumps(swap_node(json.loads(text), rnd)).encode()
-        except ValueError:
-            lines = text.splitlines()
-            good = [i for i, l in enumerate(lines) if l.strip()[:1] in ("{", "[")]
+        except (ValueError, RecursionError):
             if good:
                 i = rnd.choice(good)
                 try:
                     lines[i] = json.dumps(swap_node(json.loads(lines[i]), rnd))
                     return "node swapped in line %d" % (i + 1), "\n".join(lines).encode()
-                except ValueError:
+                except (ValueError, RecursionError):
                     pass
-    kind = rnd.choice(["empty", "cut", "not utf-8", "random bytes", "deep nesting", "bare value"])
+    kind = rnd.choice(["empty", "cut", "not utf-8", "random bytes", "deep nesting", "bare value", "huge number"])
     if kind == "empty":
         return kind, b""
     if kind == "cut":
@@ -119,40 +348,62 @@ def damage(raw, rnd):
         return kind, bytes(rnd.randrange(256) for _ in range(rnd.randrange(1, 400)))
     if kind == "deep nesting":
         return kind, b"[" * 100000 + b"]" * 100000
+    if kind == "huge number":
+        if len(good) > 1 and not parses(raw, "json"):
+            i = rnd.choice(good)
+            lines[i] = huge_number(lines[i])
+            return kind, "\n".join(lines).encode()
+        return kind, huge_number(text).encode()
     return kind, json.dumps(rnd.choice(ODD)).encode()
 
 
+def rule_for(call, target, rules):
+    name = "stdin" if target[0] == "stdin" else target[1]
+    for rule in rules:
+        if rule["kind"] != "not-fuzzed" and rule["path"] == "skills/%s/%s" % (call["skill"], call["script"]) \
+                and (rule["arg"] is None or rule["arg"] in call["argv"][1:]) \
+                and (rule["input"] is None or fnmatch.fnmatch(name, rule["input"])):
+            return rule["kind"]
+    return None
+
+
+def baseline(job):
+    call, limit, hook = job
+    code, _, call["inputs"] = replay(call, limit, hook)
+    return call, code
+
+
 def one(job):
-    copy, (cwd, argv, inputs), seed, limit = job
+    call, rules, seed, limit = job
     rnd = random.Random(seed)
-    with tempfile.TemporaryDirectory(prefix="fuzz-") as tmp:
-        box = Path(tmp) / copy.name
-        shutil.copytree(copy, box)
-        target = rnd.choice(inputs)
-        label, data = damage((copy / target).read_bytes(), rnd)
-        (box / target).write_bytes(data)
-        args = [a.replace(str(copy.resolve()), str(box)).replace(str(copy), str(box)) for a in argv]
-        try:
-            r = subprocess.run([sys.executable] + args, cwd=box / cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, timeout=limit)
-        except subprocess.TimeoutExpired:
-            why = "no answer in %d s" % limit
-        else:
-            out = r.stdout.decode("utf-8", "replace")
-            if "Traceback (most recent call last)" in out:
-                last = [l for l in out.strip().splitlines() if re.match(r"\w[\w.]*(Error|Exception|Interrupt|Exit)\b", l)]
-                spot = re.findall(r'File "[^"]*?([^/"]+\.py)", line (\d+)', out)
-                spot = [s for s in spot if s[0] == Path(argv[0]).name][-1:] or spot[-1:]
-                why = "%s at %s" % (re.sub(r"\d+|0x\w+|: '.*", "N", (last or ["traceback"])[-1])[:110], ":".join(spot[0]) if spot else "?")
-            elif r.returncode < 0:
-                why = "killed by signal %d" % -r.returncode
-            elif r.returncode == 0 and label in UNREADABLE and target.suffix in (".json", ".jsonl") \
-                    and any(target.name in a or target.stem == a for a in argv[1:]) \
-                    and not re.search(r"(?i)warn|malformed|corrupt|cannot|skip", out):
-                why = "exit 0 without a word on an unreadable file (%s)" % label
-            else:
-                return None
-        return copy.name, Path(argv[0]).name, why, "%s in %s (seed %s)" % (label, target, seed)
+    target = rnd.choice(call["inputs"])
+    raw = call["stdin"] if target[0] == "stdin" else (call["box"] / target[0] / target[1]).read_bytes()
+    label, data = damage(raw, rnd)
+    form = form_of(raw, target[1])
+    unreadable = form is not None and not parses(data, form)
+    code, out, _ = replay(call, limit, None, (target, data))
+    rule = rule_for(call, target, rules)
+    if code is None:
+        why = "no answer in %d s" % limit
+    elif "Traceback (most recent call last)" in out:
+        last = [l for l in out.strip().splitlines() if re.match(r"\w[\w.]*(Error|Exception|Interrupt|Exit)\b", l)]
+        spot = re.findall(r'File "[^"]*?([^/"]+\.py)", line (\d+)', out)
+        spot = [s for s in spot if s[0] == Path(call["script"]).name][-1:] or spot[-1:]
+        why = "%s at %s" % (re.sub(r"\d+|0x\w+|: '.*", "N", (last or ["traceback"])[-1])[:110], ":".join(spot[0]) if spot else "?")
+    elif code < 0:
+        why = "killed by signal %d" % -code
+    elif unreadable and rule == "fail-open" and code != 0 and replay(call, limit, None, (target, b"{}"))[0] == 0:
+        # An empty document is allowed by this very call, so it is the damage that made the script refuse.
+        # (A call that refuses even that is stopped by something else, such as a missing config.)
+        why = "exit %d on unreadable input, but the script is listed as fail-open (must exit 0)" % code
+    elif unreadable and rule is None and code == 0:
+        why = "exit 0 on input that cannot be parsed"
+    else:
+        return None
+    where = "stdin" if target[0] == "stdin" else target[1] if target[0] == "skill" else "temporary file " + Path(target[1]).name
+    said = " | ".join(out.strip().splitlines()[-3:])[:300] or "(no output)"
+    return call["skill"], Path(call["script"]).name, why, "%s in %s (seed %s)\n      %s\n      it said: %s" % (
+        label, where, seed, " ".join(call["argv"][1:])[:200], said)
 
 
 def main():
@@ -161,37 +412,73 @@ def main():
     ap.add_argument("--rounds", type=int, default=12, help="damaged runs per recorded call (default 12)")
     ap.add_argument("--timeout", type=int, default=10)
     ap.add_argument("--only", action="append", help="skill name; may be repeated")
+    ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]), help="repository to check (default: this one)")
+    ap.add_argument("--sh", default="sh", help="shell that runs the self-tests (default: sh)")
     a = ap.parse_args()
-    skills = [p.parents[1] for p in sorted(ROOT.glob("skills/*/examples/selftest.sh"))]
-    skills = [s for s in skills if not a.only or s.name in a.only]
-    failures, runs, bad = {}, 0, False
+    if sys.version_info < (3, 10):
+        print("Python 3.10 or newer is needed to record the calls")
+        return 2
+    root = Path(a.root).resolve()
+    rules, gaps = read_exceptions(root)
+    skills = [d for d in sorted(root.glob("skills/*")) if d.is_dir() and (not a.only or d.name in a.only)]
+    programs = {s.name: [f.relative_to(s).as_posix() for f in files_under(s / "scripts")] for s in skills}
+    listed = {r["path"] for r in rules if r["kind"] == "not-fuzzed"}
+    failures, runs, covered, total = {}, 0, set(), 0
     with tempfile.TemporaryDirectory(prefix="fuzz-src-") as tmp:
-        work = Path(tmp).resolve()
-        (work / "bin").mkdir()
-        shim = work / "bin" / "python3"
-        shim.write_text(SHIM % (sys.executable, sys.executable, sys.executable), encoding="utf-8")
-        shim.chmod(0o755)
-        jobs = []
-        for skill in skills:
-            code, copy, calls = record(skill, work, work / (skill.name + ".log"))
-            if code != 0 or not calls:
-                bad = True
-                print("NOT TESTED  %s: %s" % (skill.name, "its self-test failed (exit %d)" % code if code else
-                                               "no call with an input file was seen"))
-                continue
-            jobs += [(copy, c, "%s/%s/%d/%d" % (a.seed, skill.name, i, n), a.timeout)
-                     for i, c in enumerate(calls) for n in range(a.rounds)]
+        work = Path(os.path.realpath(tmp))
+        (work / "hook").mkdir()
+        (work / "hook" / "sitecustomize.py").write_text(RECORDER, encoding="utf-8")
         with ThreadPoolExecutor(min(8, os.cpu_count() or 2)) as pool:
+            tested = [s for s in skills if (s / "examples" / "selftest.sh").is_file()]
+            recorded = dict(zip([s.name for s in tested], pool.map(lambda s: record(s, work, a.sh), tested)))
+            calls = [c for code, cs in recorded.values() if code == 0 for c in cs]
+            good = []
+            for call, code in pool.map(baseline, [(c, a.timeout, str(work / "hook")) for c in calls]):
+                if code == call["rc"] and call["inputs"]:
+                    good.append(call)
+                    covered.add("skills/%s/%s" % (call["skill"], call["script"]))
+                elif code != call["rc"]:
+                    gaps.append("REPLAY DIFFERS  skills/%s/%s %s: exit %s when recorded, %s when repeated" % (
+                        call["skill"], call["script"], " ".join(call["argv"][1:])[:80], call["rc"],
+                        "no answer" if code is None else code))
+            jobs = [(c, rules, "%s/%s/%d/%d" % (a.seed, c["skill"], i, n), a.timeout)
+                    for i, c in enumerate(good) for n in range(a.rounds)]
             for res in pool.map(one, jobs):
                 runs += 1
                 if res:
                     failures.setdefault(res[:3], []).append(res[3])
+    for skill in skills:
+        code, cs = recorded.get(skill.name, (None, []))
+        for rel in programs[skill.name]:
+            path = "skills/%s/%s" % (skill.name, rel)
+            total += 1
+            if path in listed:
+                if path in covered:
+                    gaps.append("STALE EXCEPTION  %s is tested now; delete its not-fuzzed line in %s" % (path, EXCEPTIONS))
+                continue
+            if path in covered:
+                continue
+            why = "the skill has no examples/selftest.sh" if code is None else \
+                "its self-test failed (exit %d)" % code if code else \
+                "only Python scripts can be tested" if not rel.endswith(".py") else \
+                "the self-test never runs it" if not any(c["script"] == rel for c in cs) else \
+                "it reads no file and no standard input when the self-test runs it" if not any(
+                    c["script"] == rel and c["inputs"] for c in cs) else "its calls could not be repeated"
+            gaps.append("NOT COVERED  %s: %s" % (path, why))
+        if code and not programs[skill.name]:
+            gaps.append("NOT COVERED  skills/%s: its self-test failed (exit %d)" % (skill.name, code))
+    for rule in rules:
+        print("EXCEPTION  %s -- %s" % (rule["text"], rule["reason"]))
     for (skill, script, why), where in sorted(failures.items()):
         print("FAIL  %s/%s: %s  [%d times; first: %s]" % (skill, script, why, len(where), where[0]))
-    print("%d skills, %d damaged runs, seed %d: %d distinct failures" % (len(skills), runs, a.seed, len(failures)))
+    for gap in gaps:
+        print(gap)
+    print("%d skills, %d of %d scripts covered, %d exceptions, %d calls, %d damaged runs, seed %d: "
+          "%d distinct failures, %d coverage gaps" % (len(skills), len(covered), total, len(rules), len(good), runs,
+                                                    a.seed, len(failures), len(gaps)))
     if failures:
         return 1
-    return 2 if bad or not runs else 0
+    return 2 if gaps or not runs else 0
 
 
 if __name__ == "__main__":

@@ -95,12 +95,14 @@ def cross_model_layer(handoff: dict, upstream: dict | None, cmd: str,
         verdict = json.loads(r.stdout[a:b + 1]) if a != -1 and b != -1 else None
         if not isinstance(verdict, dict):
             raise ValueError("no JSON object in verifier output")
+        gaps, contradictions = verdict.get("gaps") or [], verdict.get("contradictions") or []
+        if not isinstance(gaps, list) or not isinstance(contradictions, list):
+            raise ValueError("verdict is not {gaps: [...], contradictions: [...]}")
     except Exception as exc:
         return [], [f"verifier unavailable ({type(exc).__name__}) — degraded "
                     f"to deterministic floor (control arm); pipeline unaffected"]
-    findings = ([f"GAP (cross-model): {g}" for g in verdict.get("gaps") or []] +
-                [f"CONTRADICTION (cross-model): {c}"
-                 for c in verdict.get("contradictions") or []])
+    findings = ([f"GAP (cross-model): {g}" for g in gaps] +
+                [f"CONTRADICTION (cross-model): {c}" for c in contradictions])
     return findings, [f"verifier ran: {len(findings)} finding(s)"]
 
 

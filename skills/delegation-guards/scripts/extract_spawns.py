@@ -53,14 +53,16 @@ def main() -> int:
     nodes: dict[str, dict] = {}
     order: list[str] = []
     seen_any = False
+    malformed = 0
     for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         raw = raw.strip()
         if not raw:
             continue
         try:
             ev = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            print(f"  [warn] line {lineno} malformed JSON, skipped: {exc}", file=sys.stderr)
+        except (ValueError, RecursionError) as exc:
+            print(f"  line {lineno} malformed JSON: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
+            malformed += 1
             continue
         seen_any = True
         if ev.get("kind") not in kinds:
@@ -72,6 +74,10 @@ def main() -> int:
             nodes[span] = {"id": span, "parent": ev.get("parent"), "agent": ev.get("agent")}
             order.append(span)
 
+    if malformed:
+        # A line that cannot be read may be a spawn. A tree without it would pass the budget check
+        # for the wrong reason, so no tree is written at all.
+        die(f"{malformed} malformed line(s) in {path}: the trace is damaged, no tree written")
     if not seen_any:
         die(f"no events parsed from {path}")
     if not nodes:

@@ -13,8 +13,12 @@ Plus `hook`: a ready pre-tool-use adapter that reads a tool-call JSON
 ({"tool_name": ..., "tool_input": {...}}) from stdin and applies the checks.
 
 Exit convention (hook-native, deliberate — see SKILL.md design decision 1):
-  0 = allow (including fail-open on internal error)
-  2 = block, with an explanation for the model on stderr
+  0 = allow (for `hook`: including fail-open on an internal error — unparseable
+      stdin, a damaged value in the config, a bug in a check — with a warning on
+      stderr, because a hook that blocks on its own failure wedges the session)
+  2 = block, with an explanation for the model on stderr. Also, for every command
+      including `hook`: the config is missing or is not a JSON object. Without
+      rules nothing is guarded, so that is loud and blocking, not silent.
 
 Stdlib only. Rules are data: edit zones.json, not this file.
 """
@@ -56,7 +60,7 @@ def load_config(path: str | None) -> dict:
     if path:
         try:
             user = json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             print(f"ERROR: cannot read config {path}: {exc}", file=sys.stderr)
             sys.exit(2)
         if not isinstance(user, dict):
@@ -174,38 +178,46 @@ def drift_check(cfg: dict, root: Path, lock_path: str) -> int:
     return 0
 
 
-def run_hook(cfg: dict, root: Path) -> int:
-    """Pre-tool-use adapter: tool-call JSON on stdin -> allow/block."""
-    try:
-        data = json.load(sys.stdin)
-    except Exception:
-        return 0  # fail-open: unparseable hook input must not wedge the session
+def hook_decision(cfg: dict, root: Path) -> int:
+    """Tool-call JSON on stdin -> 0 (allow) or 2 (block). May raise; run_hook turns that into allow."""
+    data = json.load(sys.stdin)
     if override_active(cfg):
         return 0
+    tool = data.get("tool_name", "")
+    ti = data.get("tool_input") or {}
+    target = ti.get("file_path") or ti.get("notebook_path") or ""
+    msgs: list[str] = []
+    if tool in set(cfg.get("write_tools") or []) and target:
+        for check in (check_no_touch, check_secret_read):
+            m = check(target, cfg, root)
+            if m:
+                msgs.append(m)
+    elif tool in set(cfg.get("read_tools") or []) and target:
+        m = check_secret_read(target, cfg, root)
+        if m:
+            msgs.append(m)
+    elif tool in set(cfg.get("shell_tools") or []):
+        m = check_secret_cmd(str(ti.get("command", "")), cfg)
+        if m:
+            msgs.append(m)
+    if msgs:
+        print("\n".join(msgs), file=sys.stderr)
+        return 2
+    return 0
+
+
+def run_hook(cfg: dict, root: Path) -> int:
+    """Pre-tool-use adapter. Fail-open by design (see SKILL.md): whatever goes wrong inside the hook —
+    unparseable stdin, a damaged rule, a bug in a check — the operation is allowed, loudly."""
     try:
-        tool = data.get("tool_name", "")
-        ti = data.get("tool_input") or {}
-        target = ti.get("file_path") or ti.get("notebook_path") or ""
-        msgs: list[str] = []
-        if tool in set(cfg.get("write_tools") or []) and target:
-            for check in (check_no_touch, check_secret_read):
-                m = check(target, cfg, root)
-                if m:
-                    msgs.append(m)
-        elif tool in set(cfg.get("read_tools") or []) and target:
-            m = check_secret_read(target, cfg, root)
-            if m:
-                msgs.append(m)
-        elif tool in set(cfg.get("shell_tools") or []):
-            m = check_secret_cmd(str(ti.get("command", "")), cfg)
-            if m:
-                msgs.append(m)
-        if msgs:
-            print("\n".join(msgs), file=sys.stderr)
-            return 2
+        return hook_decision(cfg, root)
+    except Exception as exc:
+        try:
+            print(f"governance hook failed open ({type(exc).__name__}); operation allowed, fix the hook or its config",
+                  file=sys.stderr)
+        except Exception:
+            pass
         return 0
-    except Exception:
-        return 0  # fail-open by design; see SKILL.md
 
 
 def main() -> int:
@@ -220,7 +232,6 @@ def main() -> int:
 
     cfg = load_config(args.config)
     root = Path(args.root)
-
     if args.command == "hook":
         return run_hook(cfg, root)
     if args.command == "drift-snapshot":
@@ -251,7 +262,7 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
-        # A damaged config ends like an unreadable one (exit 2, loud). `hook` keeps failing open: run_hook
-        # catches its own errors before they get here.
+        # For the direct commands a damaged config ends like an unreadable one (exit 2, loud).
+        # `hook` never gets here: load_config exits 2 by itself, run_hook turns later errors into exit 0.
         print(f"ERROR: bad config or input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
         sys.exit(2)

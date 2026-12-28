@@ -14,6 +14,10 @@ Reads JSONL files from .context/traces/ by default. Override with:
   --traces-dir <path>
   TRACES_DIR=<path> python scripts/trace_view.py ...
 
+Exit codes: 0 = rendered or listed; 1 = any error (no such trace or directory,
+an empty trace, a trace that cannot be read at all). A single malformed line is
+not an error: it is named on stderr and the rest of the trace is rendered.
+
 Event schema: references/event-schema.md
 """
 from __future__ import annotations
@@ -276,6 +280,6 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
+        # One readable line instead of a traceback; exit 1 is this script's code for any error.
         print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+        sys.exit(1)

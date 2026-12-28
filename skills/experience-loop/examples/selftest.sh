@@ -1,8 +1,10 @@
 #!/bin/sh
 # Self-test for experience-loop: EMA math, structured entries, staleness.
 cd "$(dirname "$0")" || exit 2
+TMP=$(mktemp -d) || exit 2   # every temporary file of this self-test lives here
+trap 'rm -rf "$TMP"' EXIT
 L=../scripts/learnings.py
-F=/tmp/exp-loop-selftest.json
+F=$TMP/learnings.json
 rm -f "$F"
 fail=0
 

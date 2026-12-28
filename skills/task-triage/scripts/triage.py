@@ -55,7 +55,8 @@ def classify_external(goal: str, cmd: str, templates: dict) -> dict | None:
         a, b = r.stdout.find("{"), r.stdout.rfind("}")
         if a != -1 and b != -1:
             d = json.loads(r.stdout[a:b + 1])
-            if d.get("template") in templates:
+            extra = d.get("extra_groups") or []
+            if d.get("template") in templates and isinstance(extra, list) and all(isinstance(g, str) for g in extra):
                 return d
     except Exception:
         pass

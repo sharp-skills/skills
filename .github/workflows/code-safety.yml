@@ -1,12 +1,13 @@
 name: Code safety
 
 # Two checks of the code that ships inside skills: known dangerous patterns (Semgrep) and damaged input
-# (scripts/ci/fuzz_skills.py). Weekly as well, because Semgrep's rules are updated without a change here.
+# (scripts/ci/fuzz_skills.py). Each check first proves on planted faults that it can go red
+# (scripts/ci/selftest.sh). Runs on every pull request, whatever branch it targets, and on main.
+# Weekly as well, because Semgrep's rules are updated without a change here.
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch: {}
@@ -31,7 +32,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/semgrep"
           "$RUNNER_TEMP/semgrep/bin/pip" install --quiet --require-hashes --no-deps --only-binary :all: \
             -r scripts/ci/semgrep-requirements.txt
-      - name: Scan
+      - name: The check checks itself (a hidden file and a dangerous line must go red)
+        run: SEMGREP="$RUNNER_TEMP/semgrep/bin/semgrep" sh scripts/ci/selftest.sh semgrep
+      - name: Scan (every program file git knows about must have been scanned)
         run: SEMGREP="$RUNNER_TEMP/semgrep/bin/semgrep" sh scripts/ci/semgrep_check.sh
 
   fuzz:
@@ -45,6 +48,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: The check checks itself (an untested script, a silent pass and a lost input must go red)
+        run: sh scripts/ci/selftest.sh fuzz
       - name: Fixed seed, the same on every run
         run: python3 scripts/ci/fuzz_skills.py --seed 1
       - name: New seed every week
