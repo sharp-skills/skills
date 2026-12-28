@@ -1,11 +1,11 @@
 ---
 name: trademark-screening
-description: Screens a brand name or a logo against earlier trade marks and prepares a filing pack. Looks first for the exact name where such products live in the person's own market (web, app stores, company register, domains), then searches registers by word and by image, opens the live site and live register record of every close hit, rates name strength, similarity and risk, and gives a short answer with evidence, what was not checked, next steps and costs. Drafts UK, US, EU and Madrid filing packs with current official fees, deadlines, upkeep, TM versus registered-symbol rules and fake-invoice warnings. Use when someone asks whether a name or logo is taken, free to use or registrable, wants a trade mark search or clearance, asks how or what it costs to register a trade mark, needs a goods list, specimen or mark image for an application, or asks about opposition, renewal or deadlines. Not for drawing a logo or building brand guidelines.
+description: Screens a brand name or a logo against earlier trade marks and prepares a filing pack. Looks first for the exact name where such products live in the person's own market (web, app stores, company register, domains), then searches registers by word and by image, opens the live site and live register record of every close hit, rates name strength, similarity and risk, and gives a short answer with evidence, what was not checked, next steps and costs. Drafts UK, US, EU and Madrid filing packs with current official fees, deadlines, upkeep, TM versus registered-symbol rules and fake-invoice warnings. Use when someone asks whether a name or logo is taken, free to use or registrable, wants a trade mark search or clearance, asks how or what it costs to register a trade mark, needs a goods list, specimen or image rules for an application, or asks about opposition, renewal or deadlines. Not for drawing a logo or building brand guidelines.
 license: Apache-2.0
 compatibility: Any agent. Searching needs web search, web fetch or a browser; without them the skill hands over a few exact queries and reports nothing as checked. Scripts need Python 3.9+.
 metadata:
   author: SharpSkills
-  version: "2.2.1"
+  version: "2.3.0"
   category: legal
   tags: "trademark, trade mark, clearance, brand name, logo search, USPTO, UKIPO, EUIPO, Madrid, filing"
   sources: "uspto.gov, gov.uk, legislation.gov.uk, euipo.europa.eu, eur-lex.europa.eu, wipo.int; facts checked 2026-12-28"
@@ -36,7 +36,7 @@ Find the row; deliver that and no more: no extra searches, no side findings. **A
 | Name or logo check | `assets/report-form.md`: required, headings and order kept | own-market namesakes · register hits with number, owner, status, classes · searches run · not checked, why |
 | Judge hits handed over | a verdict on them (one page) | deciding hit's live record and owner's live site opened, or "not opened" · what is shared, what differs · risk tier · next step |
 | Out-of-date hit | what changed, what it means (half a page) | what changed, when · what that removes, what not · what to check in the person's own register · keep or change |
-| Descriptive name; filing plan | steps, cheapest sensible first (one page) | usable but not ownable as it stands · a logo application protects the picture, not descriptive words in it · an owner domiciled outside the US needs a US-licensed attorney: never "file it yourself" · totals include later fees (US intent to use: statement of use) |
+| Descriptive name; filing plan | steps, cheapest sensible first (one page) | usable but not ownable as it stands · a logo application protects the picture, not descriptive words in it · an owner domiciled outside the US needs a US-licensed attorney (Madrid: from the first refusal): never "file it yourself" · totals include later fees (US intent to use: statement of use) |
 | "Just confirm it", in a hurry | safe today, and not yet (a few lines) | never "clear" · what was opened now · ® only with a registration shown |
 | Cost or deadline | figures, no searching (short) | each fee with the office's URL and date read · whole-route total, later fees included · the attorney rule · professional fees as a labelled estimate |
 | Filing pack | the pack, offices named only | mark as filed · goods · basis (US: use, intent, home registration §44(e) or Madrid: `references/filing-us.md`) · who signs and files · fees and dates re-checked today |
@@ -67,7 +67,7 @@ Look at any artwork handed over, even for a name-only question: say if its lette
 
 ## Scripts
 
-Local, no network; each has `--help`: `variants.py` (plan, ledger, final check), `fees.py`, `deadlines.py`, `mark_image.py` (filing image), `silhouette.py` (outline overlap: a number, never a verdict).
+Local, no network: `variants.py` (plan, ledger, final check), `fees.py`. New files only. No script draws, compares pictures or computes dates: see the references.
 
 ## References
 

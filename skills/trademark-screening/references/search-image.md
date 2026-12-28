@@ -8,7 +8,7 @@ A word search never finds a look-alike picture. Clear the **shape** as its own j
 
 - The **icon alone**, without the name. A lockup makes image search match the lettering.
 - Two versions: dark mark on a light background and light mark on a dark background. The same shape returns different neighbours on each; run both.
-- Plain PNG, a few hundred pixels, no padding tricks. `scripts/mark_image.py` makes a trimmed image on white.
+- Plain PNG, a few hundred pixels, no padding tricks.
 - Write down in words what the shape will be read as: "ring with a notch at the top", and also what a stranger might call it ("power button"). Search for the stranger's reading too. A sharper or simplified form is often read as a different object from the one intended.
 
 ## 2. Registers
@@ -41,9 +41,9 @@ This sends the artwork to a commercial service. **Ask first** if the logo is unr
 
 An image result is a lead, not a finding. The picture may come from an archive, a template shop, or a logo the company replaced. For each close match: open the company's **live** site and see what it uses today; then look for it in the register and read the status. Only then rate it. Details in `assess.md`.
 
-## 5. A number beside the pictures; counts
+## 5. Counts
 
-`scripts/silhouette.py ours.svg theirs.png ...` reports outline overlap from 0 to 1, taking the best of the original, the mirror image and quarter turns. Use it to rank a batch of downloaded candidates and to back a sentence like "same outline, mirrored (overlap 0.9)". It is coarse and not calibrated on any register: a low score is **not** a finding that two marks are dissimilar, and two plain circles score high without meaning much. The eye and the record decide.
+This skill has no program that compares pictures: compare by eye, side by side, and say in words what is shared (outline, orientation, inner shapes) and what differs. Never give a similarity number.
 
 Say how many results came back, how many you looked at and how many had no picture, in one sentence.
 

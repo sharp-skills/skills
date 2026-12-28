@@ -9,6 +9,7 @@ Every address here was opened on 2026-12-28 with a name that exists there and on
 not, and kept only if the two answers differ (references/search.md has the table). Sites that
 refuse automated access are listed for the person to open and are never worked around.
 """
+import json
 import os
 import re
 import sys
@@ -110,28 +111,55 @@ PERSON = {  # refused, or unreadable by a page fetch, when tried 2026-12-28: see
 NO_TOOLS = "no tools"   # ledger line for a session with neither web search nor page fetch
 # Places whose address IS the name (a host or a path): they take Latin letters, digits and hyphens only.
 HOSTED = ("npm", "pypi", "gumroad", "shopify", "itch")
-WORD = r"[^\W_]+"       # letters and digits of any alphabet
 FOLD = {"\u00df": "ss", "\u00f8": "o", "\u00e6": "ae", "\u0153": "oe", "\u0142": "l", "\u0111": "d", "\u0131": "i"}
 MAX_NAME = 80
+
+
+def is_word_char(ch):
+    """Letters, digits and the marks that belong to them (vowel signs, accents written separately).
+    A regex \\w would drop the marks and turn one name into another."""
+    return unicodedata.category(ch)[0] in "LNM"
+
+
+def words_of(text):
+    """The runs of word characters in text, unchanged."""
+    out, cur = [], []
+    for ch in text:
+        if is_word_char(ch):
+            cur.append(ch)
+        elif cur:
+            out.append("".join(cur))
+            cur = []
+    if cur:
+        out.append("".join(cur))
+    return out
+
+
+def plain_ascii(name):
+    return all(ord(ch) < 128 for ch in name)
 
 
 def clean_name(name):
     """The name as one line of text, or ValueError saying what is wrong with it."""
     name = re.sub(r"\s+", " ", unicodedata.normalize("NFC", name)).strip().replace('"', "")
-    if any(unicodedata.category(ch)[0] == "C" for ch in name) or "|" in name:
+    if any(unicodedata.category(ch) in ("Cc", "Cs", "Co", "Cn") for ch in name) or "|" in name:
         raise ValueError("the name holds a control character or '|': give it as plain text")
     if len(name) > MAX_NAME:
         raise ValueError("the name is longer than %d characters" % MAX_NAME)
-    if not re.search(WORD, name):
+    if not words_of(name):
         raise ValueError("name has no letters or digits")
     return name
 
 
 def name_forms(name):
-    """(split words, joined), in the name's own letters, lowercased.
-    'BrightHarbour' and 'Bright Harbour' both give ['bright','harbour']; 'Caf\u00e9 Luna' keeps its \u00e9."""
-    spaced = re.sub(r"(?<=[^\W_A-Z])(?=[A-Z])", " ", name.strip())
-    words = re.findall(WORD, spaced.lower())
+    """(split words, joined). A name in plain ASCII is lowercased and split at inner capitals
+    ('BrightHarbour' and 'Bright Harbour' both give ['bright','harbour']). Any other name is taken
+    exactly as written: no case change, no letter or mark removed, in any script."""
+    name = name.strip()
+    if plain_ascii(name):
+        words = words_of(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name).lower())
+    else:
+        words = words_of(name)
     return words, "".join(words)
 
 
@@ -139,7 +167,7 @@ def latin(words):
     """The words in plain a-z0-9 (accents folded), or None if the name is not in the Latin alphabet."""
     out = []
     for w in words:
-        w = "".join(FOLD.get(ch, ch) for ch in w)
+        w = "".join(FOLD.get(ch, ch) for ch in w.lower())
         w = "".join(ch for ch in unicodedata.normalize("NFKD", w) if not unicodedata.combining(ch))
         if not re.fullmatch(r"[a-z0-9]+", w):
             return None
@@ -148,17 +176,22 @@ def latin(words):
 
 
 def idn(label):
-    """A domain label in the form the registries store (xn--...), or None if it cannot be one."""
+    """A domain label in the form the registries store (xn--...), or None if it cannot be one or
+    if the conversion would change the name (the codec folds some letters)."""
     try:
         out = label.encode("idna").decode("ascii")
+        back = out.encode("ascii").decode("idna")
     except (UnicodeError, ValueError):
         return None
-    return out if re.fullmatch(r"[a-z0-9-]{1,63}", out) else None
+    same = unicodedata.normalize("NFC", back) == unicodedata.normalize("NFC", label.lower())
+    return out if same and re.fullmatch(r"[a-z0-9-]{1,63}", out) else None
 
 
 def cap(text):
-    """Capitalise each word of an all-lowercase term; leave the person's own capitals alone."""
-    return " ".join(w[:1].upper() + w[1:] for w in text.split()) if text == text.lower() else text
+    """Capitalise each word of an all-lowercase ASCII term; leave anything else exactly as written."""
+    if not plain_ascii(text) or text != text.lower():
+        return text
+    return " ".join(w[:1].upper() + w[1:] for w in text.split())
 
 
 def shown_forms(name):
@@ -167,11 +200,11 @@ def shown_forms(name):
     far more often than a lowercased one or one with extra words."""
     typed = re.sub(r"\s+", " ", name.strip())
     shown = cap(typed)
-    parts = re.sub(r"(?<=[^\W_A-Z])(?=[A-Z])", " ", shown).split()
+    parts = [p for p in re.split(r"[\s_-]+", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", shown)) if p]
     if len(parts) < 2:
         return shown, None
-    if " " in shown or "-" in shown:
-        return shown, re.sub(r"[\s-]+", "", shown)
+    if re.search(r"[\s_-]", shown):                    # two words, or joined by a hyphen: also all in one
+        return shown, re.sub(r"[\s_-]+", "", shown)
     return shown, " ".join(parts)
 
 
@@ -206,12 +239,14 @@ def stores_for(countries, stores=None):
 
 def plan(name, kind=None, what="", countries=(), stores=None):
     """Ordered list of rows: dict(place, address, none, outcome, seen). outcome '?' = to be filled."""
+    name = name.strip()
     words, joined = name_forms(name)
     multi = len(words) > 1
     lat = latin(words)                      # None for a name with no Latin spelling
     plain = lat == words
     split = " ".join(words)
-    typed_split = bool(re.search(r"[^\W_][\s_-]+[^\W_]", name.strip().lower()))
+    typed_split = any(m.start() > 0 and m.end() < len(name) and is_word_char(name[m.start() - 1]) and is_word_char(name[m.end()])
+                      for m in re.finditer(r"[\s_-]+", name))     # written as two words (space, hyphen, underscore)
     typed = split if typed_split else joined
     kind = kind or guess_kind(what) or "general"
     ccs, osm_ccs, _ = stores_for(countries, stores)
@@ -309,8 +344,10 @@ def nc_line(r):
     return "- %s:%s (%s)" % (r["place"], link, r["seen"] or "why")
 
 
-def ledger_text(name, kind, rows):
+def ledger_text(name, kind, rows, args=None):
     out = ["# Ledger for the exact name: %s (kind: %s). places planned: %d" % (name, kind, len(rows)),
+           "# args: " + json.dumps(args or {}, ensure_ascii=False, sort_keys=True),
+           "# (the line above lets the final check rebuild the plan and look for every planned place by name)",
            "# Web-search lines: run with the web-search tool. Addresses: open with the page-fetch or browser tool,",
            "# NEVER with curl or a script (a sandboxed shell has no network; its failure says nothing about the site).",
            "# After each, replace its ? with one of:  found  /  none  /  not checked",
@@ -358,12 +395,12 @@ def _host(u):
 
 
 def read_ledger(path):
-    planned, rows = 0, []
+    planned, rows = None, []
     with open(path, encoding="utf-8") as fh:
         for n, line in enumerate(fh, 1):
-            m = re.search(r"places planned:\s*(\d+)", line)
+            if line.startswith("# args: ") and planned is None:
+                planned = line[len("# args: "):].strip()
             if line.startswith("#"):
-                planned = int(m.group(1)) if m else planned
                 continue
             if not line.strip():
                 continue
@@ -388,19 +425,28 @@ MAX_LEDGER = 2 * 1024 * 1024
 MAX_REPORT = 5 * 1024 * 1024
 
 
+SEARCH_KEYS = re.compile(r"[?&](q|term|query|search|keywords|search_query|s|k|text|title)=", re.I)
+
+
 def _is_search(address):
     """True for an address that is a search or a query, not the page of one thing."""
     a = address.lower()
-    return (not a.startswith("http")) or "?" in a or "/search" in a
+    return (not a.startswith("http")) or "/search" in a or bool(SEARCH_KEYS.search(a)) or "?action=query" in a
 
 
 def finding_links(r):
-    """Links that identify the finding itself: those written in the last field, or the address when the
-    address is the found page (a package, a shop, a domain). A search address is never the finding."""
-    urls = URL_RE.findall(r["seen"])
-    if not _is_search(r["address"]):
+    """Links that identify the finding itself: its own page, written in the last field, or the address
+    when the address is the found page (a package, a shop, a domain). A search address is never the
+    finding, wherever it is written."""
+    urls = [u for u in URL_RE.findall(r["seen"]) if not _is_search(u)]
+    if not _is_search(r["address"]) and "?" not in r["address"]:
         urls += URL_RE.findall(r["address"])
     return urls
+
+
+def _named(key, low):
+    """key occurs in the report as a whole address or name, not as the start of a longer one."""
+    return bool(key) and re.search(r"(?<![\w.-])" + re.escape(key) + r"(?![\w-])", low) is not None
 
 
 def _found_in(r, low):
@@ -415,7 +461,22 @@ def _found_in(r, low):
     m = re.search(r"/domain/([a-z0-9.-]+)$", r["address"].lower())
     if m:
         keys.append(m.group(1))                     # a domain may be cited by its name alone
-    return any(k and k in low for k in keys)
+    return any(_named(k, low) for k in keys)
+
+
+def planned_rows(header_args):
+    """The plan rebuilt from the ledger's own '# args:' line, or None if it cannot be."""
+    try:
+        a = json.loads(header_args)
+        name = clean_name(a["name"])
+        kind = a.get("kind")
+        if kind is not None and kind not in KINDS:
+            return None
+        countries = [c for c in a.get("countries") or [] if c in ("uk", "us", "eu", "intl")]
+        stores = [c for c in a.get("stores") or [] if isinstance(c, str) and re.fullmatch(r"[a-z]{2}", c)][:5]
+        return plan(name, kind, str(a.get("what") or "")[:200], countries, stores)[1]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def verify(ledger_path, report_path=None):
@@ -426,15 +487,20 @@ def verify(ledger_path, report_path=None):
         planned, rows = read_ledger(ledger_path)
     except (OSError, UnicodeDecodeError, ValueError) as e:
         return ["cannot read the ledger %s (%s)" % (ledger_path, str(e)[:120])], ""
-    if not planned or not rows or planned > 500:
-        return ["%s is not a ledger written by variants.py --ledger" % ledger_path], ""
+    wanted = planned_rows(planned) if planned else None
+    if not wanted or not rows:
+        return ["%s is not a ledger written by this version of variants.py --ledger (its '# args:' line is missing "
+                "or damaged): write a new one with the same arguments and copy your outcomes into it" % ledger_path], ""
     no_tools = any(r["outcome"] == NO_TOOLS for r in rows)
     rows = [r for r in rows if r["outcome"] != NO_TOOLS]
     problems = []
-    if len(rows) < planned:
-        problems.append("the ledger has %d lines but %d places were planned: a planned line was deleted. Put it back "
-                        "(re-run variants.py with the same arguments to see it) and give it an outcome; a place you "
-                        "did not open is 'not checked | ... | why'." % (len(rows), planned))
+    have = {(r["place"], r["address"]) for r in rows}
+    gone = [w for w in wanted if (w["place"], w["address"]) not in have]
+    if gone:
+        problems.append("%d planned place(s) are missing from the ledger or were renamed (each planned line is looked "
+                        "for by its place and address; an added line does not make up for it). Put these back, each "
+                        "with an outcome; a place you did not open is 'not checked | ... | why':\n%s"
+                        % (len(gone), "\n".join("      ? | %s | %s |" % (w["place"], w["address"]) for w in gone)))
     found, nc, none, blank = [], [], [], []
     for r in rows:
         where = "ledger line %d (%s)" % (r["line"], r["place"] or "?")
@@ -512,9 +578,9 @@ def verify(ledger_path, report_path=None):
                            finding_links(r)[0]) for r in missing)))
     nc_missing = []
     for r in nc:
-        u = URL_RE.search(r["address"])
-        keys = [k for k in ([_host(u.group(0))] if u else []) + [r["place"].lower()] if k]
-        if not any(k in low for k in keys):
+        u = URL_RE.search(r["address"])     # by its own name or its whole address: a host shared with another
+        keys = ([_norm(u.group(0))] if u else []) + [r["place"].lower()]     # place (two countries' stores) names neither
+        if not any(_named(k, low) for k in keys):
             nc_missing.append(r)
     if nc_missing:
         problems.append("%d place(s) not checked are not named in the report. Paste these lines under 'Not checked':\n%s"

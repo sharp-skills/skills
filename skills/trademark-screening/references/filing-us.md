@@ -4,7 +4,8 @@ All figures and rules read on the linked USPTO pages on **2026-12-28**. Fees and
 
 ## 1. Who may file, and who needs an attorney
 
-- An applicant **domiciled outside the United States must appoint and be represented by an attorney licensed to practise law in the US**. This includes Canadian filers. An owner living in the UK, the EU or anywhere else abroad therefore cannot file alone. (https://www.uspto.gov/trademarks/laws/trademark-rule-requires-foreign-applicants-and-registrants-have-us)
+- An applicant **domiciled outside the United States must appoint and be represented by an attorney licensed to practise law in the US** for an application filed with the USPTO (use, intent to use, §44). This includes Canadian filers. An owner living in the UK, the EU or anywhere else abroad therefore cannot file such an application alone.
+- **Madrid route (§66(a)) is the one exception at the start**: the designation of the US is made through WIPO without a US attorney; the attorney becomes required "at the time of any provisional (or other) refusal (office action)", and such refusals are common, so budget for one. (https://www.uspto.gov/trademarks/laws/trademark-rule-requires-foreign-applicants-and-registrants-have-us, read 2026-12-28)
 - Applicants domiciled in the US are not required to have one; the office "strongly encourages" it.
 - Every applicant must give a domicile address and keep it current. A P.O. box is in most cases not accepted as a domicile address.
 - Be wary of "filing firms": the office warns about firms that use an attorney's name with little or no real involvement to get round this rule; applications filed that way risk sanctions (https://www.uspto.gov/trademarks/protect/caution-misleading-notices).
@@ -24,7 +25,7 @@ One mark per application, one drawing. Source: https://www.uspto.gov/trademarks/
 - Choose one type per application; both cannot be claimed together. A business that can afford one application often files the word in standard characters first; the office notes that companies commonly register name, slogan and logo separately for the broadest cover.
 - A special form drawing is **required** when the lettering creates an impression that plain text would lose, or when colour is to be part of the mark.
 - **Colour.** Not claiming colour: black on white. Claiming colour: the drawing in colour on white, a statement naming every colour (including black, white and grey) as a feature of the mark, and a description of where each colour appears, using everyday colour names. If black, white or grey is only background or outline, the description must say so.
-- **Image file** (special form): JPG; 5 MB or smaller; file name under 256 characters; not zipped; as little white space as possible around the design; RGB, not CMYK. Lines clean and sharp. `scripts/mark_image.py` produces and checks this.
+- **Image file** (special form): JPG; 5 MB or smaller; file name under 256 characters; not zipped; as little white space as possible around the design; RGB, not CMYK. Lines clean and sharp. This skill has no program that makes the file: the person exports it from the artwork, opens it and compares it with the mark as used.
 - The office assigns design search codes to the design elements itself.
 - Foreign words need an English translation; non-Latin characters need a transliteration and a translation.
 - **After filing, the mark cannot be materially changed.** Small changes (removing ™, adding ordinary punctuation, black-and-white to specific colours) are generally accepted; adding or deleting significant words or design elements is not. File the mark as it will really be used.
@@ -37,9 +38,11 @@ Source: https://www.uspto.gov/trademarks/trademark-fee-information (rule in forc
 | Fee (Section 1 or 44 application) | Amount | How to avoid it |
 |---|---|---|
 | Base application, per class | **$350** | - |
-| Insufficient information, per class | +$100 | Give everything the form asks for at filing. The list of base requirements is on the office's "base application requirements" page (37 CFR 2.22), which was not read for this skill: open it and tick it off. |
-| Free-form text for goods/services instead of the Trademark ID Manual, per class | +$200 | Pick identifications from the ID Manual inside the form (https://idm-tmng.uspto.gov/id-master-list-public.html) |
-| Each further 1,000 characters in the free-form box beyond the first 1,000, per affected class | +$200 | Keep the list short and specific |
+| Insufficient information | +$100 × **every active class in the application** (one omission on a three-class application: $300), charged at filing or later by the examiner; stays even if classes are then deleted | Give everything the form asks for at filing. The list of base requirements (37 CFR 2.22) was not read for this skill: open it and tick it off. |
+| Free-form text for goods/services instead of the Trademark ID Manual | +$200 × **every class in the application** once any free-form entry is made, even where other classes use only ID Manual entries; also charged by the examiner if an ID Manual fill-in field is left empty or misused | Pick identifications from the ID Manual inside the form (https://idm-tmng.uspto.gov/id-master-list-public.html); file ID-Manual-only classes as a separate application |
+| Each further 1,000 characters beyond the first 1,000 in a class that has any free-form text | +$200 per extra group, on top of the free-form fee. **All characters in that class count, ID Manual entries, punctuation and spaces included** (300 from the ID Manual + 800 typed = over the limit) | Keep the list short and specific; count the whole class |
+
+Source for the three rows: https://www.uspto.gov/trademarks/additional-fees-trademark-applications (updated 24 Feb 2025) and Examination Guide 1-25, pp. 4-5, https://www.uspto.gov/sites/default/files/documents/TM-ExamGuide-1-25.pdf; both read 2026-12-28. Whether a surcharge applies is the office's decision: show it as a possible extra, not as a certainty.
 
 The older two-tier fees ($250 and $350 forms) no longer exist. Almost all fees are per class. Fees are generally not refunded, even if the application is refused. Draft the goods list from ID Manual entries and keep the entry wording exact; note any item that has no ID Manual entry, because it triggers the $200.
 
@@ -94,7 +97,7 @@ Not required for §44 or Madrid-based applications at filing; required again wit
 Source: https://www.uspto.gov/trademarks/basics/trademark-process
 
 1. A serial number is assigned; an examining attorney reviews the application. "This may take a number of months."
-2. If there is an objection, an **office action** issues. Reply within **three months** of its date or the application is abandoned; one three-month extension can be bought. (Madrid-based applications: six months, no extension.)
+2. If there is an objection, an **office action** issues. Reply within **three months** of its issue date or the application is abandoned; one three-month extension can be bought. **Madrid-based applications: six months, no extension, counted from the "date on which the notification was sent to WIPO (mailing date)"**, not from the day the applicant received it: the date is on the WIPO cover letter and in TSDR under Documents, "IB-1rst Refusal Note", Create/Mail Date (wording of a USPTO provisional refusal, read 2026-12-28; the USPTO page says only "six months from the issue date"). Take the deadline from the notice itself.
 3. If accepted, the mark is **published** in the Trademark Official Gazette. Anyone has **30 days** to oppose or to ask for more time; oppositions are heard by the Trademark Trial and Appeal Board.
 4. Use-based, §44 and Madrid applications then register; intent-to-use applications get the notice of allowance (section 4).
 5. The office advises checking the application's status every three to four months and keeping the address and email current. Official letters are always in the TSDR "documents" tab.
@@ -110,7 +113,7 @@ Source: https://www.uspto.gov/trademarks/maintain/keeping-your-registration-aliv
 | Between years 9 and 10, then every 10 years | Declaration of use and renewal (Sections 8 and 9) | $650 |
 | Six-month grace period after each deadline | Same filing, late | Section 8 alone: +$100 per class. Sections 8 and 9 together: +$200 per class |
 
-**Registered through Madrid (Section 66(a))? This table is not yours.** File a **Section 71** declaration instead ($325 per class, +$100 in the grace period) between years 5 and 6, between years 9 and 10 and every 10 years after the US registration date; there is no Section 9 renewal at the USPTO: the international registration is renewed with WIPO every 10 years, on its own date (https://www.uspto.gov/ip-policy/international-protection/madrid-protocol/inbound-post-registration). In `scripts/deadlines.py` use `registered_madrid` and `office_action_madrid`.
+**Registered through Madrid (Section 66(a))? This table is not yours.** File a **Section 71** declaration instead ($325 per class, +$100 in the grace period) between years 5 and 6, between years 9 and 10 and every 10 years after the US registration date; there is no Section 9 renewal at the USPTO: the international registration is renewed with WIPO every 10 years, on its own date (https://www.uspto.gov/ip-policy/international-protection/madrid-protocol/inbound-post-registration). 
 
 Miss the grace period and the registration is cancelled or expires; the only way back is a new application. Each declaration needs a specimen of current use. Incontestability needs, among other things, five years of continuous use and a Principal Register registration.
 
@@ -128,4 +131,4 @@ Filing puts the owner's details on a public record, and offers and "invoices" fo
 
 ## Pack checklist
 
-Owner name, entity type, domicile address · attorney (required if domiciled abroad) · mark type and drawing, description, colour claim · classes and ID Manual identifications · basis per class, dates of use · specimen per class with URL and date, or the plan to file a statement of use · fees from `scripts/fees.py` · deadlines from `scripts/deadlines.py --office us --event published=YYYY-MM-DD` · the scam warning · date every figure was re-checked.
+Owner name, entity type, domicile address · attorney (required if domiciled abroad; for a Madrid designation, from the first refusal) · mark type and drawing, description, colour claim · classes and ID Manual identifications · basis per class, dates of use · specimen per class with URL and date, or the plan to file a statement of use · fees from `scripts/fees.py` · deadlines as printed on the office's notices (periods: `after-filing.md`) · the scam warning · date every figure was re-checked.

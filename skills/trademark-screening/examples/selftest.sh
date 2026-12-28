@@ -83,7 +83,7 @@ expect 1 "red:  failed search recorded with total 0" "$PY" "$S/variants.py" --ch
 has "      says to leave it blank" "Leave them BLANK"
 expect 1 "red:  'run' without a result count" "$PY" "$S/variants.py" --check "$TMP/log-worse.csv"
 has "      says the status is 'failed' then" "the status is 'failed'"
-expect 2 "bad:  a file that is not a log" "$PY" "$S/variants.py" --check "$HERE/mark.svg"
+expect 2 "bad:  a file that is not a log" "$PY" "$S/variants.py" --check "$HERE/fuzz.py"
 
 echo "== variants.py: the exact-name places, by kind (v2.1, v2.2)"
 expect 0 "good: software, two words, UK: plan and ledger" "$PY" "$S/variants.py" "Bright Harbour" --kind software --what "invoicing app" --countries uk --ledger "$TMP/ledger.txt"
@@ -203,7 +203,7 @@ PYEOF2
 expect 0 "good: filled ledger and a report that agrees" "$PY" "$S/variants.py" --verify "$TMP/led-good.txt" "$TMP/rep-good.md"
 has "      prints the count line for the report" "Exact name: found at 1 place · none in the results read at 13 · not checked 3"
 expect 1 "red:  a place on the plan has no outcome (line deleted)" "$PY" "$S/variants.py" --verify "$TMP/led-deleted.txt" "$TMP/rep-good.md"
-has "      says to put it back" "a planned line was deleted"
+has "      says to put it back" "missing from the ledger"
 expect 1 "red:  a found namesake is absent from the report" "$PY" "$S/variants.py" --verify "$TMP/led-good.txt" "$TMP/rep-omits.md"
 has "      names the link to add" "https://github.com/brightharbour"
 has "      and the row rule" "risk Low"
@@ -230,7 +230,7 @@ expect 0 "good: 7: a domain cited by its name alone counts as named" sh -c "sed 
 expect 0 "good: ledger alone passes, with a note that the report was not checked" "$PY" "$S/variants.py" --verify "$TMP/led-good.txt"
 has "      note" "no report was given"
 has "      7: prints the ready 'Not checked' lines" "- Gumroad shop: https://brightharbour.gumroad.com (timed out twice)"
-expect 2 "bad:  a file that is not a ledger" "$PY" "$S/variants.py" --verify "$HERE/mark.svg" "$TMP/rep-good.md"
+expect 2 "bad:  a file that is not a ledger" "$PY" "$S/variants.py" --verify "$HERE/fuzz.py" "$TMP/rep-good.md"
 expect 1 "bad:  report file missing" "$PY" "$S/variants.py" --verify "$TMP/led-good.txt" "$TMP/no-such-report.md"
 
 echo "== fees.py"
@@ -238,189 +238,216 @@ expect 0 "good: two classes" "$PY" "$S/fees.py" --classes 2 --us-intent-to-use
 has "      UK two classes = GBP 265" "GBP    265"
 has "      US two classes with statement of use = USD 1000" "USD   1000"
 has "      attorney cost shown as not included" "not included"
+has "      UK restoration is on top of the renewal fee" "on top of the renewal fee"
+has "      EU figures say they were not re-read" "NOT re-read on 2026-12-28"
+has "      late declaration and renewal together: USD 200 a class" "USD 200 more per class"
 expect 2 "bad:  zero classes" "$PY" "$S/fees.py" --classes 0
-expect 2 "bad:  more surcharged classes than classes" "$PY" "$S/fees.py" --classes 1 --us-freeform 2
+expect 2 "bad:  a sixth extension does not exist" "$PY" "$S/fees.py" --classes 1 --us-intent-to-use --us-extensions 6
+expect 2 "bad:  a negative count" "$PY" "$S/fees.py" --classes 2 --us-intent-to-use --us-extensions -1
 
-echo "== deadlines.py"
-expect 0 "good: UK publication date" "$PY" "$S/deadlines.py" --office uk --event published=2027-12-31 --ics "$TMP/uk.ics"
-has "      2 months from 31 Dec lands on the last day of February" "2028-02-29"
-expect 0 "      calendar file has an event" grep -q "BEGIN:VEVENT" "$TMP/uk.ics"
-expect 2 "bad:  impossible date" "$PY" "$S/deadlines.py" --office uk --event published=2027-02-30
-expect 2 "bad:  event the office does not have" "$PY" "$S/deadlines.py" --office uk --event notice_of_allowance=2027-01-01
-expect 2 "bad:  will not overwrite an existing calendar" "$PY" "$S/deadlines.py" --office uk --event published=2027-12-31 --ics "$TMP/uk.ics"
+echo "== 2.3.0: what was removed stays removed"
+expect 0 "only three scripts are left" sh -c "[ \"\$(ls '$S' | tr '\n' ' ')\" = 'fees.py places.py variants.py ' ]"
+"$PY" - "$ROOT" >"$TMP/promises.txt" 2>&1 <<'PYEOF6'
+import glob, os, re, sys
+root = sys.argv[1]
+bad = 0
+for path in sorted(glob.glob(root + "/references/*.md")) + glob.glob(root + "/assets/*.md") + [root + "/SKILL.md"]:
+    text = open(path, encoding="utf-8").read()
+    for name in sorted(set(re.findall(r"\b(\w+\.py)\b", text))):
+        if not os.path.isfile(os.path.join(root, "scripts", name)):
+            bad += 1
+            print("%s names %s, which is not in scripts/" % (os.path.basename(path), name))
+    for word in ("outline overlap", "--ics", "--force"):
+        if word in text:
+            bad += 1
+            print("%s still promises '%s'" % (os.path.basename(path), word))
+print("broken promises: %d" % bad)
+PYEOF6
+expect 0 "no text names a script that is gone, a calendar file or an overlap number" grep -q "broken promises: 0" "$TMP/promises.txt"
+grep -v "broken promises: 0" "$TMP/promises.txt" | sed 's/^/        /'
+expect 1 "scripts replace no file: no chmod, rename, replace or remove in them" grep -nE "os\.(replace|rename|chmod|remove|unlink)|shutil|--force" "$S/variants.py" "$S/places.py" "$S/fees.py"
+echo precious > "$TMP/precious.txt"; cp "$TMP/precious.txt" "$TMP/precious.copy"; ln -s "$TMP/precious.txt" "$TMP/link.txt"
+expect 2 "files: a link at the ledger's name is refused" "$PY" "$S/variants.py" "Bright Harbour" --ledger "$TMP/link.txt"
+has "      says it only creates new files" "only creates new files"
+expect 2 "files: so is a link at the log's name" "$PY" "$S/variants.py" "Bright Harbour" --log "$TMP/link.txt"
+expect 0 "      the file behind the link is untouched" same "$TMP/precious.txt" "$TMP/precious.copy"
+expect 2 "files: there is no --force" "$PY" "$S/variants.py" "Bright Harbour" --ledger "$TMP/precious.txt" --force
+expect 0 "      and the file is untouched" same "$TMP/precious.txt" "$TMP/precious.copy"
 
-echo "== mark_image.py / silhouette.py (need a renderer)"
-# The JPG copy needs sips (macOS) or ImageMagick. Without either the PNG is still written and
-# mark_image.py says so with exit 3, so that is the right answer on such a machine.
-JPG=3; { command -v sips || command -v magick; } >/dev/null 2>&1 && JPG=0
-if "$PY" "$S/render.py" --which >/dev/null 2>&1; then
-  expect $JPG "good: filing image from an SVG" "$PY" "$S/mark_image.py" "$HERE/mark.svg" --out "$TMP/filing"
-  expect 0 "      PNG written" test -s "$TMP/filing/mark-on-white.png"
-  expect 2 "bad:  white-only artwork gives a blank filing image" "$PY" "$S/mark_image.py" "$HERE/white-only.svg" --out "$TMP/filing2"
-  expect 2 "bad:  XML entity declarations are refused" "$PY" "$S/mark_image.py" "$HERE/entity-bomb.svg" --out "$TMP/filing3"
-  expect 2 "bad:  output folder that holds the input is refused" "$PY" "$S/mark_image.py" "$HERE/mark.svg" --out "$HERE"
-  expect 1 "red:  mirrored copy of the mark is flagged as close" "$PY" "$S/silhouette.py" "$HERE/mark.svg" "$HERE/mark-mirrored.svg"
-  expect 0 "good: a different mark is not flagged" "$PY" "$S/silhouette.py" "$HERE/mark.svg" "$HERE/other-mark.svg"
-  expect $JPG "broken browser (simulated): mark_image.py falls through to the built-in renderer" env LOGO_BROWSER=/usr/bin/false "$PY" "$S/mark_image.py" "$HERE/mark.svg" --out "$TMP/filing-b"
-  expect 0 "      PNG written" test -s "$TMP/filing-b/mark-on-white.png"
-  expect 1 "broken browser (simulated): silhouette.py still flags the mirrored copy" env LOGO_BROWSER=/usr/bin/false "$PY" "$S/silhouette.py" "$HERE/mark.svg" "$HERE/mark-mirrored.svg"
-  expect 3 "no renderer (simulated): mark_image.py exits 3" env LOGO_RENDERER=none "$PY" "$S/mark_image.py" "$HERE/mark.svg" --out "$TMP/filing-none"
-  expect 3 "no renderer (simulated): silhouette.py exits 3" env LOGO_RENDERER=none "$PY" "$S/silhouette.py" "$HERE/mark.svg" "$HERE/other-mark.svg"
-else
-  skip=1; echo "SKIP  no renderer on this machine: mark_image.py and silhouette.py were NOT tested"
-  expect 3 "      mark_image.py reports the missing renderer with exit 3" "$PY" "$S/mark_image.py" "$HERE/mark.svg" --out "$TMP/filing"
-fi
-
-echo "== 2.2.1: findings of the independent review (each check fails on 2.2.0)"
-B="env LOGO_RENDERER=builtin"
-# -- class 1: no write goes through a link, no input is overwritten
-mkdir -p "$TMP/w1/out" "$TMP/w1/in"; cp "$HERE/mark.svg" "$TMP/w1/in/mark.svg"; cp "$HERE/mark.svg" "$TMP/w1/keep.svg"
-echo precious > "$TMP/w1/precious.txt"; cp "$TMP/w1/precious.txt" "$TMP/w1/precious.copy"
-ln -s "$TMP/w1/in/mark.svg" "$TMP/w1/out/mark-on-white.png"; ln -s "$TMP/w1/precious.txt" "$TMP/w1/out/mark-black.svg"
-$B "$PY" "$S/mark_image.py" "$TMP/w1/in/mark.svg" --out "$TMP/w1/out" --black --force >/dev/null 2>&1
-expect 0 "P1 files: a link in the result folder does not lead to the original" same "$TMP/w1/in/mark.svg" "$TMP/w1/keep.svg"
-expect 0 "P1 files: nor to any other file" same "$TMP/w1/precious.txt" "$TMP/w1/precious.copy"
-ln -s "$TMP/w1/precious.txt" "$TMP/w1/ledger.txt"
-"$PY" "$S/variants.py" "Bright Harbour" --ledger "$TMP/w1/ledger.txt" --force >/dev/null 2>&1
-expect 0 "P1 files: the ledger replaces a link, it does not write through it" same "$TMP/w1/precious.txt" "$TMP/w1/precious.copy"
-ln -s "$TMP/w1/precious.txt" "$TMP/w1/cal.ics"
-"$PY" "$S/deadlines.py" --office uk --event published=2027-12-31 --ics "$TMP/w1/cal.ics" --force >/dev/null 2>&1
-expect 0 "P1 files: the calendar file likewise" same "$TMP/w1/precious.txt" "$TMP/w1/precious.copy"
-ln -s "$TMP/w1/in" "$TMP/w1/linked-out"
-expect 2 "P1 files: a result folder that is a link to the input's folder is refused" $B "$PY" "$S/mark_image.py" "$TMP/w1/in/mark.svg" --out "$TMP/w1/linked-out" --force
-expect 2 "P1 files: render.py will not write onto its input, --force or not" $B "$PY" "$S/render.py" "$TMP/w1/in/mark.svg" --out "$TMP/w1/in/mark.svg" --force
-expect 0 "      and the input is intact" same "$TMP/w1/in/mark.svg" "$TMP/w1/keep.svg"
-# -- class 2: untrusted pictures are bounded
-"$PY" - "$HERE" "$TMP" <<'PYEOF3'
-import sys
+echo "== 2.3.0: findings of the second review (each check fails on 2.2.1)"
+# -- 4, 5: US surcharges
+expect 0 "4: insufficient information is charged on every class" "$PY" "$S/fees.py" --classes 2 --us-insufficient
+has "      two classes: USD 900" "USD    900"
+expect 0 "4: so is free-form text" "$PY" "$S/fees.py" --classes 3 --us-freeform
+has "      three classes: USD 1650" "USD   1650"
+expect 2 "5: the character fee cannot stand without the free-form fee" "$PY" "$S/fees.py" --classes 1 --us-extra-1000 1
+expect 0 "5: with it, both are charged" "$PY" "$S/fees.py" --classes 1 --us-freeform --us-extra-1000 1
+has "      one class: USD 750" "USD    750"
+has "5: says that ID Manual text counts towards the 1,000" "ID Manual entries, punctuation and spaces included"
+has "      shown as possible extras, with the office's page" "additional-fees-trademark-applications"
+expect 0 "5: the same rule in the US reference" grep -q "All characters in that class count, ID Manual entries" "$ROOT/references/filing-us.md"
+expect 0 "      and in the cost table" grep -q "counting everything in that class, ID Manual entries included" "$ROOT/references/costs-and-timelines.md"
+expect 0 "4: every class, in the US reference" grep -q "every active class in the application" "$ROOT/references/filing-us.md"
+# -- 6, 7, 8: rules in the text
+expect 0 "6: Madrid refusal: six months from the date sent to WIPO" grep -q "sent to WIPO (mailing date)" "$ROOT/references/filing-us.md"
+expect 0 "      same in the deadline table" grep -q "sent to WIPO" "$ROOT/references/after-filing.md"
+expect 0 "      periods run from the date on the notice, not the day it arrived" grep -q "never from the day the letter reached the person" "$ROOT/references/after-filing.md"
+expect 0 "7: UK opposition: a third month after a TM7A" grep -q "TM7A" "$ROOT/references/filing-uk.md"
+expect 0 "      same in the deadline table" grep -q "TM7A" "$ROOT/references/after-filing.md"
+expect 0 "      and in the timeline" grep -q "TM7A" "$ROOT/references/costs-and-timelines.md"
+expect 0 "8: US attorney on the Madrid route: from the first refusal" grep -q "at the time of any provisional (or other) refusal" "$ROOT/references/filing-us.md"
+expect 0 "      in the job table" grep -q "Madrid: from the first refusal" "$ROOT/SKILL.md"
+expect 0 "      in the cost table" grep -q "on the Madrid route, from the first refusal" "$ROOT/references/costs-and-timelines.md"
+# -- 9, 15: the name is the name, in every script
+"$PY" - "$S" >"$TMP/scripts-of-the-world.txt" 2>&1 <<'PYEOF7'
+import sys, unicodedata
+from urllib.parse import unquote_plus
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
-import fuzz
-tmp = sys.argv[2]
-open(tmp + "/bomb.png", "wb").write(fuzz.png(2, 2, raw=b"\x00" * (60 << 20)))        # 2x2 header, 60 MB of pixels
-open(tmp + "/bomb.svg", "wb").write(fuzz.bomb_svg(24, 2))                             # 24 nested <use> pairs: 16 million shapes
-open(tmp + "/alpha.svg", "w").write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
-                                    '<rect width="10" height="10" fill="#00000000"/><rect width="10" height="10" fill="rgba(0,0,0,0)"/></svg>')
-open(tmp + "/alpha2.svg", "w").write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
-                                     '<rect width="10" height="10" fill="#ff000000"/><circle cx="5" cy="5" r="2" fill="#0000ff"/></svg>')
-PYEOF3
-expect 2 "P1 images: a PNG whose data outgrows its header is refused" within 20 $B "$PY" "$S/mark_image.py" "$TMP/bomb.png" --out "$TMP/i1"
-has "      says why" "does not match"
-expect 2 "P1 images: an SVG that multiplies itself through <use> is refused at once" within 20 $B "$PY" "$S/mark_image.py" "$TMP/bomb.svg" --out "$TMP/i2"
-has "      says why" "<use>"
-expect 2 "P2 images: no canvas taller than the limit (--height is gone)" within 20 $B "$PY" "$S/render.py" "$HERE/mark.svg" --size 64 --height 100000 --out "$TMP/tall.png"
-expect 2 "      --size over 4096 refused" $B "$PY" "$S/render.py" "$HERE/mark.svg" --size 4097 --out "$TMP/big.png"
-# -- class 3: what cannot be drawn truthfully is refused, not drawn wrongly
-expect 2 "P2 picture: fully transparent shapes are not painted solid" $B "$PY" "$S/mark_image.py" "$TMP/alpha.svg" --out "$TMP/i3"
-$B "$PY" "$S/mark_image.py" "$TMP/alpha2.svg" --out "$TMP/i4" --black >/dev/null 2>&1
-expect 0 "P2 picture: --black leaves an invisible shape invisible" grep -q 'fill="none"' "$TMP/i4/mark-black.svg"
-expect 2 "P3 picture: the circle crop that PNG input ignored is gone" $B "$PY" "$S/render.py" "$HERE/mark.svg" --circle --out "$TMP/c.png"
-expect 0 "P3 picture: silhouette --json prints JSON and nothing else" sh -c "$B '$PY' '$S/silhouette.py' '$HERE/mark.svg' '$HERE/other-mark.svg' --json 2>/dev/null | '$PY' -c 'import json,sys; json.load(sys.stdin)'"
-# -- class 4: deadlines and fees
-expect 2 "P2 fees: a negative count is refused" "$PY" "$S/fees.py" --classes 2 --us-freeform -1
-expect 2 "P2 fees: a sixth extension does not exist" "$PY" "$S/fees.py" --classes 1 --us-intent-to-use --us-extensions 6
-expect 0 "P2 fees: five extensions are allowed" "$PY" "$S/fees.py" --classes 1 --us-intent-to-use --us-extensions 5
-has "P2 fees: combined declaration and renewal late costs USD 200 a class" "USD 200 more per class"
-has "P2 fees: UK restoration is on top of the renewal fee" "on top of the renewal fee"
-has "      EU figures say they were not re-read" "NOT re-read on 2026-12-28"
-expect 0 "P1 dates: a US registration through Madrid has its own event" "$PY" "$S/deadlines.py" --office us --event registered_madrid=2027-06-01 --event office_action_madrid=2027-01-15
-has "      Section 71 declaration, not Section 8" "Section 71 declaration"
-has "      renewal is at WIPO" "renewed at WIPO"
-has "      office action: six months" "2027-07-15"
-expect 0 "P2 dates: revival runs from the notice of abandonment" "$PY" "$S/deadlines.py" --office us --event notice_of_abandonment=2027-01-31 --event abandoned=2027-01-31
-has "      two months from the notice" "2027-03-31"
-has "      six months is the outer limit when no notice came" "2027-07-31"
-expect 2 "P2 dates: a year that overflows the calendar is refused, not a crash" "$PY" "$S/deadlines.py" --office us --event registered=9995-01-01
-expect 0 "P2 tables: US grace fee in the reference" grep -q "Sections 8 and 9 together: +\$200 per class" "$ROOT/references/filing-us.md"
-expect 0 "P2 tables: UK restoration in the reference" grep -q "plus the renewal fee" "$ROOT/references/filing-uk.md"
-expect 0 "P1 tables: Madrid path in the US reference" grep -q "registered_madrid" "$ROOT/references/filing-us.md"
-expect 0 "      EU rows marked as not re-read" grep -q "not re-read on 2026-12-28" "$ROOT/references/costs-and-timelines.md"
-# -- class 5: the search plan and its check
-expect 0 "P2 plan: a name with an accent keeps it" "$PY" "$S/variants.py" "Café Luna" --kind goods --what coffee --countries uk
+import places
+names = ["सूर्या", "Сокол", "東京 茶", "مَرْحَبًا", "สวัสดี", "שָׁלוֹם", "한글 앱", "İstanbul Çay", "e\u0301cole", "Ελληνικά", "Phở Bò", "Straße", "Ñandú", "தமிழ்", "ქართული"]
+bad = 0
+for raw in names:
+    try:
+        name = places.clean_name(raw)
+        kind, rows = places.plan(name, "software", "app", ["us"])
+    except Exception as exc:
+        bad += 1
+        print("%r: %r" % (raw, exc))
+        continue
+    want = unicodedata.normalize("NFC", raw)
+    web = rows[0]["address"]
+    store = next(r["address"] for r in rows if r["place"].startswith("App Store"))
+    term = unquote_plus(store.split("term=")[1].split("&")[0])
+    if web != '"%s"' % want or term.replace(" ", "") != want.replace(" ", ""):
+        bad += 1
+        print("%s: web search %s, store search %s" % (want, web, term))
+    for r in rows:
+        if "own letters" in r["place"]:
+            host = r["address"].split("/domain/")[-1].rsplit(".com", 1)[0]
+            back = host.encode("ascii").decode("idna")
+            if unicodedata.normalize("NFC", back) != unicodedata.normalize("NFC", "".join(places.words_of(want)).lower()):
+                bad += 1
+                print("%s: domain looked up as %s" % (want, back))
+print("names changed on the way: %d of %d" % (bad, len(names)))
+PYEOF7
+expect 0 "9: fifteen names in twelve scripts reach the searches unchanged" grep -q "names changed on the way: 0 of 15" "$TMP/scripts-of-the-world.txt"
+grep -v "names changed on the way: 0" "$TMP/scripts-of-the-world.txt" | sed 's/^/        /'
+expect 0 "9: the review's own case" "$PY" "$S/variants.py" "सूर्या" --kind software --countries us
+has "      vowel signs kept in the store search" "term=%E0%A4%B8%E0%A5%82%E0%A4%B0%E0%A5%8D%E0%A4%AF%E0%A4%BE"
+lacks "      no clipped form anywhere" "%E0%A4%B8%E0%A4%B0%E0%A4%AF[&+.]"
+expect 0 "15: a hyphenated name is also searched in one piece" "$PY" "$S/variants.py" "Blue-Moon" --kind software --countries uk
+has "      BlueMoon" 'web search, other spelling     "BlueMoon"'
+expect 0 "good: a name with an accent keeps it" "$PY" "$S/variants.py" "Café Luna" --kind goods --what coffee --countries uk
 has "      in the web search" '[ 1] web search, the name alone     "Café Luna"'
-has "      in a search address" "search=caf%C3%A9+luna"
+has "      in a search address" "search=Caf%C3%A9+Luna"
 has "      and is also searched without it" '"Cafe Luna"'
 lacks "      never cut short to 'caf'" '"Caf Luna"\|caf+luna\|/cafluna'
-expect 0 "P2 plan: a name in Cyrillic is planned, not refused" "$PY" "$S/variants.py" "Сокол" --kind software --countries us
-has "      searched as written" '"Сокол"'
+expect 0 "good: a name in Cyrillic" "$PY" "$S/variants.py" "Сокол" --kind software --countries us
 has "      domain in the registry's form" "xn--j1achbm.com"
 has "      Latin-only places are named as not checked" "take Latin letters only"
-expect 0 "P2 plan: EU market" "$PY" "$S/variants.py" "Bright Harbour" --kind software --countries eu
+expect 0 "good: EU market" "$PY" "$S/variants.py" "Bright Harbour" --kind software --countries eu
 has "      real store codes" "country=de"
 has "      and says which were chosen" "the German and French ones are used"
 lacks "      no placeholder left in an address" "<country code>"
-expect 0 "P2 plan: no country at all" "$PY" "$S/variants.py" "Bright Harbour" --kind media
+expect 0 "good: no country at all" "$PY" "$S/variants.py" "Bright Harbour" --kind media
 lacks "      no placeholder either" "<country code>"
-expect 0 "      --store names the stores" "$PY" "$S/variants.py" "Bright Harbour" --kind software --countries eu --store es
-has "      Spanish store" "country=es"
-expect 0 "P2 plan: the dead-mark query is never cut off" "$PY" "$S/variants.py" "Bright Harbour" --classes 9 42 --countries us
+expect 0 "good: the dead-mark query is never cut off" "$PY" "$S/variants.py" "Bright Harbour" --classes 9 42 --countries us
 has "      present" 'CM:"bright harbour" AND LD:false'
+# -- 10, 11: the final check
+"$PY" "$S/variants.py" "Bright Harbour" --kind software --what "invoicing app" --countries uk us --ledger "$TMP/ledger2.txt" >/dev/null 2>&1
 "$PY" - "$TMP" <<'PYEOF4'
 import sys
 tmp = sys.argv[1]
 good = open(tmp + "/led-good.txt", encoding="utf-8").read().splitlines()
-def swap(fn):
-    return "\n".join(fn(l) for l in good) + "\n"
+def swap(fn, lines=good):
+    return "\n".join(x for x in (fn(l) for l in lines) if x is not None) + "\n"
 def parts(l):
     return l.split(" | ", 3)
-# the person said no to web searches: a legitimate outcome
-open(tmp + "/led-declined.txt", "w", encoding="utf-8").write(swap(lambda l: "not checked | %s | %s | the person declined: asked not to put the name into a search engine before launch"
-     % tuple(parts(l)[1:3]) if " | web search" in l and not l.startswith("#") else l))
-open(tmp + "/led-hook.txt", "w", encoding="utf-8").write(swap(lambda l: "not checked | %s | %s | denied by permission: web search is blocked in this workspace"
-     % tuple(parts(l)[1:3]) if " | web search" in l and not l.startswith("#") else l))
-# every site refused: also legitimate
-open(tmp + "/led-refused.txt", "w", encoding="utf-8").write(swap(lambda l: "not checked | %s | %s | site refused: HTTP 403"
-     % tuple(parts(l)[1:3]) if l.startswith(("none | ", "found | ")) and parts(l)[2].startswith("http") else l))
-# a namesake seen in a store search, written down without the link of its own page
-store = swap(lambda l: "found | %s | %s | Bright Harbour Invoices by Example Ltd" % tuple(parts(l)[1:3]) if l.startswith("none | App Store") else l)
-open(tmp + "/led-store.txt", "w", encoding="utf-8").write(store)
-linked = store.replace("Bright Harbour Invoices by Example Ltd\n", "Bright Harbour Invoices by Example Ltd, https://apps.apple.com/gb/app/bright-harbour/id1234567890\n")
-open(tmp + "/led-store-linked.txt", "w", encoding="utf-8").write(linked)
+def web(l):
+    return " | web search" in l and not l.startswith("#")
+open(tmp + "/led-declined.txt", "w", encoding="utf-8").write(swap(lambda l: "not checked | %s | %s | the person declined: asked not to put the name into a search engine before launch" % tuple(parts(l)[1:3]) if web(l) else l))
+open(tmp + "/led-hook.txt", "w", encoding="utf-8").write(swap(lambda l: "not checked | %s | %s | denied by permission: web search is blocked in this workspace" % tuple(parts(l)[1:3]) if web(l) else l))
+open(tmp + "/led-refused.txt", "w", encoding="utf-8").write(swap(lambda l: "not checked | %s | %s | site refused: HTTP 403" % tuple(parts(l)[1:3]) if l.startswith(("none | ", "found | ")) and parts(l)[2].startswith("http") else l))
+SEARCH = "https://itunes.apple.com/search?term=bright+harbour&country=gb&entity=software&limit=10"
+APP = "https://apps.apple.com/gb/app/bright-harbour/id1234567890"
+def store(seen):
+    return swap(lambda l: "found | %s | %s | %s" % (parts(l)[1], parts(l)[2], seen) if l.startswith("none | App Store") else l)
+open(tmp + "/led-store.txt", "w", encoding="utf-8").write(store("Bright Harbour Invoices by Example Ltd"))
+open(tmp + "/led-store-copied.txt", "w", encoding="utf-8").write(store("Bright Harbour Invoices by Example Ltd, " + SEARCH))
+open(tmp + "/led-store-linked.txt", "w", encoding="utf-8").write(store("Bright Harbour Invoices by Example Ltd, " + APP))
 rep = open(tmp + "/rep-good.md", encoding="utf-8").read()
-open(tmp + "/rep-searchurl.md", "w", encoding="utf-8").write(rep + "\nSearch run: https://itunes.apple.com/search?term=bright+harbour&country=gb&entity=software&limit=10\n")
-open(tmp + "/rep-named.md", "w", encoding="utf-8").write(rep + "\nApp: https://apps.apple.com/gb/app/bright-harbour/id1234567890\n")
+open(tmp + "/rep-searchurl.md", "w", encoding="utf-8").write(rep + "\nSearch run: " + SEARCH + "\n")
+open(tmp + "/rep-named.md", "w", encoding="utf-8").write(rep + "\nApp: " + APP + "\n")
+open(tmp + "/rep-longer.md", "w", encoding="utf-8").write(rep + "\nApp: " + APP + "99\n")
+# 11: a planned line dropped, an unplanned finding added: the count is the same
+traded = swap(lambda l: None if "| Gumroad shop |" in l else l) + "found | a blog | seen in a web result | Bright Harbour blog, https://example.com/bright-harbour-blog\n"
+open(tmp + "/led-traded.txt", "w", encoding="utf-8").write(traded)
+open(tmp + "/rep-traded.md", "w", encoding="utf-8").write(rep + "\nA blog: https://example.com/bright-harbour-blog\n")
+# 11: two countries' stores share a host; naming the one that was read must not cover the one that was not
+two = open(tmp + "/ledger2.txt", encoding="utf-8").read().splitlines()
+def fill(l):
+    if not l.startswith("? | "):
+        return l
+    _, place, addr, _ = parts(l)
+    if place == "App Store GB":
+        return "not checked | %s | %s | timed out twice" % (place, addr)
+    return "none | %s | %s | read, nothing bears the name" % (place, addr)
+led2 = swap(fill, two)
+open(tmp + "/led-two.txt", "w", encoding="utf-8").write(led2)
+body = "# Bright Harbour: screening\n\nNone in the results read at the places in section 3.\n\n## 3. Searches run\n\nApp Store US: https://itunes.apple.com/search?term=bright+harbour&country=us&entity=software&limit=10 (10 results, none bearing the name)\n\n## 4. Not checked\n\n"
+for l in led2.splitlines():
+    if l.startswith("not checked | ") and "App Store GB" not in l:
+        _, place, addr, why = parts(l)
+        body += "- %s: %s (%s)\n" % (place, addr, why)
+open(tmp + "/rep-two-silent.md", "w", encoding="utf-8").write(body)
+open(tmp + "/rep-two-named.md", "w", encoding="utf-8").write(body + "- App Store GB: https://itunes.apple.com/search?term=bright+harbour&country=gb&entity=software&limit=10 (timed out twice)\n")
 PYEOF4
-expect 0 "P1 check: the person's refusal of web searches is a legitimate outcome" "$PY" "$S/variants.py" --verify "$TMP/led-declined.txt"
+expect 0 "good: the person's refusal of web searches is a legitimate outcome" "$PY" "$S/variants.py" --verify "$TMP/led-declined.txt"
 has "      and the report must open with it" "no web search was run"
-expect 0 "P1 check: so is a denial by a hook or permission" "$PY" "$S/variants.py" --verify "$TMP/led-hook.txt"
-expect 0 "P1 check: sites that refuse are not held against the search" "$PY" "$S/variants.py" --verify "$TMP/led-refused.txt"
+expect 0 "good: so is a denial by a hook or permission" "$PY" "$S/variants.py" --verify "$TMP/led-hook.txt"
+expect 0 "good: sites that refuse are not held against the search" "$PY" "$S/variants.py" --verify "$TMP/led-refused.txt"
 expect 1 "      asking for consent instead of searching still fails" "$PY" "$S/variants.py" --verify "$TMP/led-noweb.txt"
-has "      and the message says what a real refusal looks like" "the person declined: <their words>"
-expect 1 "P2 check: a finding without the link of its own page is not accepted" "$PY" "$S/variants.py" --verify "$TMP/led-store.txt" "$TMP/rep-searchurl.md"
+expect 1 "10: a finding with no link of its own" "$PY" "$S/variants.py" --verify "$TMP/led-store.txt" "$TMP/rep-searchurl.md"
 has "      the search address is not the finding" "the search, not the finding"
-expect 1 "P2 check: citing the search address does not name the finding" "$PY" "$S/variants.py" --verify "$TMP/led-store-linked.txt" "$TMP/rep-searchurl.md"
+expect 1 "10: the search address copied into the last field is still not the finding" "$PY" "$S/variants.py" --verify "$TMP/led-store-copied.txt" "$TMP/rep-searchurl.md"
+has "      asks for the page's own link" "no link to the found page itself"
+expect 1 "10: citing the search address in the report does not name the finding" "$PY" "$S/variants.py" --verify "$TMP/led-store-linked.txt" "$TMP/rep-searchurl.md"
 has "      names the page to add" "apps.apple.com/gb/app/bright-harbour/id1234567890"
+expect 1 "10: nor does a longer address that merely starts the same" "$PY" "$S/variants.py" --verify "$TMP/led-store-linked.txt" "$TMP/rep-longer.md"
 expect 0 "      the finding's own link does" "$PY" "$S/variants.py" --verify "$TMP/led-store-linked.txt" "$TMP/rep-named.md"
-# -- class 6: every command the references show can be run
-"$PY" - "$ROOT" "$TMP" "$PY" "$HERE" <<'PYEOF5' >"$TMP/examples.txt" 2>&1
+expect 1 "11: a planned line traded for an unplanned finding is noticed" "$PY" "$S/variants.py" --verify "$TMP/led-traded.txt" "$TMP/rep-traded.md"
+has "      named, not counted" "| Gumroad shop | https://brightharbour.gumroad.com"
+expect 1 "11: naming the US store does not cover the unread UK store" "$PY" "$S/variants.py" --verify "$TMP/led-two.txt" "$TMP/rep-two-silent.md"
+has "      the UK store is asked for by name" "- App Store GB: https://itunes.apple.com/search?term=bright+harbour&country=gb"
+expect 0 "      named in the report, it passes" "$PY" "$S/variants.py" --verify "$TMP/led-two.txt" "$TMP/rep-two-named.md"
+expect 2 "11: a ledger without its plan line cannot be checked" sh -c "grep -v '^# args: ' '$TMP/led-good.txt' > '$TMP/led-noargs.txt'; '$PY' '$S/variants.py' --verify '$TMP/led-noargs.txt'"
+# -- every command the references show can be run
+"$PY" - "$ROOT" "$TMP" "$PY" <<'PYEOF5' >"$TMP/examples.txt" 2>&1
 import glob, os, re, shlex, subprocess, sys
-root, tmp, py, here = sys.argv[1:5]
-subs = [("<us|uk|eu|madrid>", "uk"), ("name=YYYY-MM-DD", "published=2027-03-01"), ("YYYY-MM-DD", "2027-03-01"), ("<date>", "2027-03-01"),
-        ("--classes N", "--classes 2"), ("software|goods|local|media", "software"), ('"<name>"', '"Bright Harbour"'),
-        ('"<what is sold>"', '"invoicing app"'), ("<temp file>", tmp + "/ex-ledger.txt"), ("file.ics", tmp + "/ex.ics"),
-        ("ours.svg", here + "/mark.svg"), ("theirs.png", here + "/other-mark.svg"), ("...", "")]
+root, tmp, py = sys.argv[1:4]
+subs = [("--classes N", "--classes 2"), ("software|goods|local|media", "software"), ('"<name>"', '"Bright Harbour"'),
+        ('"<what is sold>"', '"invoicing app"'), ("<temp file>", tmp + "/ex-ledger.txt"), ("...", "")]
 bad = n = 0
 for path in sorted(glob.glob(root + "/references/*.md")) + [root + "/SKILL.md"]:
-    for cmd in re.findall(r"`(scripts/\w+\.py [^`]*)`", open(path, encoding="utf-8").read()):
+    for cmd in re.findall(r"`(?:python3 <this skill's folder>/)?(scripts/\w+\.py [^`]*)`", open(path, encoding="utf-8").read()):
         line = cmd
         for a, b in subs:
             line = line.replace(a, b)
         if "<" in line or "--verify" in line:
             continue
-        for f in (tmp + "/ex-ledger.txt", tmp + "/ex.ics"):
-            if os.path.exists(f):
-                os.remove(f)
+        if os.path.exists(tmp + "/ex-ledger.txt"):
+            os.remove(tmp + "/ex-ledger.txt")
         n += 1
         argv = [py, os.path.join(root, shlex.split(line)[0])] + shlex.split(line)[1:]
-        r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=dict(os.environ, LOGO_RENDERER="builtin"))
-        if r.returncode not in (0, 1) or b"usage:" in r.stdout[:200]:
+        r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+        if r.returncode != 0:
             bad += 1
             print("does not run (%s): %s  [exit %d] %s" % (os.path.basename(path), cmd, r.returncode, r.stdout.decode("utf-8", "replace").strip().splitlines()[-1][:120]))
 print("examples run: %d, broken: %d" % (n, bad))
-sys.exit(1 if bad or not n else 0)
 PYEOF5
-expect 0 "P3 examples: every script command shown in the references and SKILL.md runs" sh -c "tail -1 '$TMP/examples.txt' | grep -q 'broken: 0'"
-cat "$TMP/examples.txt" | sed 's/^/        /'
+expect 0 "every script command shown in the references and SKILL.md runs" sh -c "tail -1 '$TMP/examples.txt' | grep -q 'broken: 0' && ! tail -1 '$TMP/examples.txt' | grep -q 'run: 0,'"
+sed 's/^/        /' "$TMP/examples.txt"
 
 echo "== damaged and random inputs (examples/fuzz.py)"
 expect 0 "every script either works or refuses with a message: no traceback, hang, stray write or changed input" "$PY" "$HERE/fuzz.py" --scripts "$S"
@@ -448,7 +475,7 @@ expect 0 "      SKILL.md has not grown (v2.0.0 was 9,274 bytes)" sh -c "[ \$(wc 
 expect 0 "      step 1: every address on the plan" grep -q "every address it lists" "$K"
 expect 0 "      'none' names its limit" grep -q '"None" always names its limit' "$K"
 expect 0 "      the final check is the last step of a name check" grep -q "variants.py --verify <ledger> <draft>" "$K"
-expect 0 "      version 2.2.1" grep -q 'version: "2.2.1"' "$K"
+expect 0 "      version 2.3.0" grep -q 'version: "2.3.0"' "$K"
 expect 0 "      2: asking for a check is the consent to look the name up" grep -q "Asking for a check is the consent to look the name up" "$K"
 expect 0 "      2: ask-first kept for artwork, posting, paid services, confidential names" grep -q "uploading unreleased artwork, posting anywhere, a paid or account service, or if the person called the name confidential" "$K"
 expect 1 "      2: the old blanket ask-first rule is gone" grep -q "Ask before sending an unreleased name" "$K"

@@ -31,7 +31,6 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import places  # noqa: E402
-import safeio  # noqa: E402
 
 SWAPS = [("ph", "f"), ("f", "ph"), ("c", "k"), ("k", "c"), ("ck", "k"), ("qu", "kw"), ("kw", "qu"),
          ("x", "ks"), ("ks", "x"), ("s", "z"), ("z", "s"), ("y", "i"), ("i", "y"), ("ee", "ea"),
@@ -114,9 +113,28 @@ def check_log(path):
     return problems, lines
 
 
+def write_new(path, text):
+    """Create a NEW file and nothing else: exclusive create, which fails if anything is already at
+    that name, a link included, so no existing file is ever replaced or written through."""
+    path = os.path.abspath(path)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    except FileExistsError:
+        sys.stderr.write("error: %s already exists; this script only creates new files: give another name\n" % path)
+        sys.exit(2)
+    except OSError as exc:
+        sys.stderr.write("error: cannot create %s (%s)\n" % (path, exc.strerror or exc))
+        sys.exit(2)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+    return path
+
+
 def variants(name):
-    base = re.sub(r"\s+", " ", name.strip().lower())
-    words = re.findall(places.WORD, base)       # letters of any alphabet: caf\u00e9 stays caf\u00e9
+    # plain ASCII is lowercased, as the registers' syntax expects; any other name stays exactly as written
+    base = re.sub(r"\s+", " ", name.strip())
+    base = base.lower() if places.plain_ascii(base) else base
+    words = places.words_of(base)       # letters and their marks, any script: nothing is dropped
     joined = "".join(words)
     out = {}
     if not words:
@@ -168,7 +186,6 @@ def main():
                     help="also print where to run the list for each: us uk eu intl")
     ap.add_argument("--classes", nargs="*", default=[], help="Nice classes, e.g. 9 42 (commas are fine: 9,42)")
     ap.add_argument("--log", help="write an empty query log (CSV) here")
-    ap.add_argument("--force", action="store_true")
     ap.add_argument("--kind", choices=places.KINDS, help="what the name is for: picks the places to open")
     ap.add_argument("--what", default="", help='what is sold, in a few words, e.g. "invoicing app for plumbers"')
     ap.add_argument("--store", nargs="*", default=[], metavar="CC",
@@ -252,6 +269,7 @@ def main():
     plain = [base] + ([joined] if joined != base else []) + swaps
     countries = a.countries or []
     print("Name: %s%s" % (base, "   classes: %s" % ", ".join(str(c) for c in a.classes) if a.classes else ""))
+    args = {"name": a.name, "kind": a.kind, "what": a.what, "countries": countries, "stores": a.store}
     kind, rows = places.plan(a.name, a.kind, a.what, countries, a.store)
     store_note = places.stores_for(countries, a.store)[2]
     lat = places.latin(words)
@@ -309,12 +327,7 @@ def main():
     print("A request that fails (blocked download, timeout): try once more with the page-fetch tool before 'not checked'. "
           "A robot check, login or refusal of automated access is final.")
     if a.ledger:
-        path = os.path.abspath(a.ledger)
-        try:
-            safeio.write_text(path, places.ledger_text(base, kind, rows), force=a.force)
-        except (safeio.WriteRefused, OSError) as exc:
-            sys.stderr.write("error: %s\n" % exc)
-            sys.exit(2)
+        path = write_new(a.ledger, places.ledger_text(base, kind, rows, args))
         print("wrote the ledger %s (%d places). Fill it as you go; before sending the report run:" % (path, len(rows)))
         print("   python3 %s --verify %s <report file>" % (os.path.abspath(__file__), path))
     else:
@@ -330,11 +343,7 @@ def main():
         for v in plain:
             for src in ("web search", "app stores", "UK IPO search", "TMview"):
                 wr.writerow(["", src, v, "", "", "", "not run", ""])
-        try:
-            safeio.write_text(path, buf.getvalue(), force=a.force)
-        except (safeio.WriteRefused, OSError) as exc:
-            sys.stderr.write("error: %s\n" % exc)
-            sys.exit(2)
+        path = write_new(path, buf.getvalue())
         print("wrote %s (every row starts as 'not run'; statuses: %s)" % (path, ", ".join(STATUSES)))
 
 

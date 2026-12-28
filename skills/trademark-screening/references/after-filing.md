@@ -6,14 +6,14 @@ A logo's appearance can also be protected as a registered design, a separate rig
 
 ## Deadlines
 
-Run `scripts/deadlines.py --office <us|uk|eu|madrid> --event name=YYYY-MM-DD ... --ics file.ics`. It only uses dates the person can prove from the record and prints the source of each rule. The binding date is the one on the office record.
+There is no calendar script: work each date out from the table and **say which date you counted from**. Every period runs from the date printed on the office's own notice or record (issue, mailing or publication date), never from the day the letter reached the person; where the notice states its own deadline, the notice wins. A date that falls on a weekend or holiday follows the office's rule: do not plan for the last day. Sources and dates read are in the filing reference for each office.
 
 | Office | Event → deadline |
 |---|---|
-| US | Office action → reply in 3 months (one paid 3-month extension). Publication → 30 days for opposition. Notice of allowance → statement of use or extension in 6 months, 36 months at most. Notice of Abandonment → petition to revive within 2 months of its issue date (never received: 6 months from the abandonment date at the latest). Registration → declarations between years 5-6 and 9-10, then every 10 years, each with a 6-month paid grace period. **Madrid-based (Section 66(a)): office action → 6 months, no extension; Section 71 declarations in the same windows; renewal at WIPO, not the USPTO: events `office_action_madrid`, `registered_madrid`.** |
-| UK | Right Start report → 28 days to decide. Examination report → 2 months to resolve objections. Publication → 2 months for opposition. Registration → renew every 10 years; revocable after 5 years without genuine use. |
+| US | Office action → reply in 3 months from its issue date (one paid 3-month extension). Publication → 30 days for opposition. Notice of allowance → statement of use or extension in 6 months, 36 months at most. Notice of Abandonment → petition to revive within 2 months of its issue date (never received: 6 months from the abandonment date at the latest). Registration → declarations between years 5-6 and 9-10, then every 10 years, each with a 6-month paid grace period. **Madrid-based (Section 66(a)): office action → 6 months, no extension, from the date the refusal was sent to WIPO (mailing date in TSDR), not the date received; Section 71 declarations in the same windows, counted from the US registration date; renewal at WIPO, not the USPTO.** |
+| UK | Right Start report → 28 days to decide. Examination report → 2 months to resolve objections. Publication → 2 months for opposition, 3 months for anyone who filed a TM7A in the first two. Registration → renew every 10 years; revocable after 5 years without genuine use. |
 | EU | Filing → fee within 1 month. Publication → 3 months for opposition. Registration → genuine use within 5 years; renew at 10 years. |
-| Madrid | Designation notified → refusal possible for 12 months (18 or more for some members). International registration → renew at 10 years. |
+| Madrid | Designation notified to the office (date in Madrid Monitor) → refusal possible for 12 months (18 or more for some members). International registration → renew at 10 years. |
 | Any | First filing anywhere → 6 months to file abroad with the same priority date. |
 
 The US office advises checking the application status every three to four months and keeping the address and email on record current; a missed letter does not stop the clock.

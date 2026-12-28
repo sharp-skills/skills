@@ -9,7 +9,7 @@ is an estimate to plan with, and the office's fee page decides. Lawyer or
 attorney fees are NOT included anywhere.
 
   fees.py --classes 1
-  fees.py --classes 2 --us-intent-to-use --us-freeform 1
+  fees.py --classes 2 --us-intent-to-use --us-freeform
   fees.py --classes 3 --uk-right-start --uk-series 4
 """
 import argparse
@@ -23,6 +23,7 @@ MAX_EXTENSIONS = 5      # https://www.uspto.gov/trademarks/apply/intent-use-itu-
 UK_URL = "https://www.gov.uk/how-to-register-a-trade-mark/start-your-application"
 UK_FEES_URL = "https://www.gov.uk/government/publications/trade-mark-forms-and-fees/trade-mark-forms-and-fees"
 US_URL = "https://www.uspto.gov/trademarks/trademark-fee-information"
+US_EXTRA_URL = "https://www.uspto.gov/trademarks/additional-fees-trademark-applications"
 EU_URL = "https://www.euipo.europa.eu/en/trade-marks/before-applying/fees-payments"
 
 UK = {"online_first": 205, "extra_class": 60, "paper_first": 250, "series_extra_mark": 60,
@@ -51,16 +52,18 @@ def uk(n, right_start=False, series=0, paper=False):
     return lines
 
 
-def us(n, itu=False, freeform=0, insufficient=0, extra_1000=0, extensions=0):
+def us(n, itu=False, freeform=False, insufficient=False, extra_1000=0, extensions=0):
+    """Surcharges follow the USPTO's rule that they are charged on EVERY class of the application
+    (additional-fees page and Examination Guide 1-25, read 2026-12-28), so they are yes/no here."""
     lines = [("Base application, %d class(es) x USD %d" % (n, US["base"]), US["base"] * n)]
     if insufficient:
-        lines.append(("Surcharge: insufficient information, %d class(es) x USD %d" % (insufficient, US["insufficient"]),
-                      US["insufficient"] * insufficient))
+        lines.append(("Surcharge: insufficient information, all %d class(es) x USD %d" % (n, US["insufficient"]),
+                      US["insufficient"] * n))
     if freeform:
-        lines.append(("Surcharge: free-form goods text instead of ID Manual, %d class(es) x USD %d"
-                      % (freeform, US["freeform"]), US["freeform"] * freeform))
+        lines.append(("Surcharge: free-form goods text, all %d class(es) x USD %d" % (n, US["freeform"]),
+                      US["freeform"] * n))
     if extra_1000:
-        lines.append(("Surcharge: %d extra block(s) of 1,000 characters x USD %d" % (extra_1000, US["extra_1000"]),
+        lines.append(("Surcharge: %d extra group(s) of 1,000 characters x USD %d" % (extra_1000, US["extra_1000"]),
                       US["extra_1000"] * extra_1000))
     if itu:
         lines.append(("Later: statement of use, %d class(es) x USD %d" % (n, US["sou"]), US["sou"] * n))
@@ -99,9 +102,12 @@ def main():
     ap.add_argument("--uk-paper", action="store_true")
     ap.add_argument("--us-intent-to-use", action="store_true")
     ap.add_argument("--us-extensions", type=int, default=0, help="statement-of-use extension requests (0-5)")
-    ap.add_argument("--us-freeform", type=int, default=0, help="classes using free-form goods text")
-    ap.add_argument("--us-insufficient", type=int, default=0, help="classes with insufficient information")
-    ap.add_argument("--us-extra-1000", type=int, default=0, help="extra 1,000-character blocks")
+    ap.add_argument("--us-freeform", action="store_true",
+                    help="any goods typed as free text: USD 200 on every class of the application")
+    ap.add_argument("--us-insufficient", action="store_true",
+                    help="required information missing: USD 100 on every class of the application")
+    ap.add_argument("--us-extra-1000", type=int, default=0,
+                    help="extra groups of 1,000 characters, summed over the classes (needs --us-freeform)")
     ap.add_argument("--eu-paper", action="store_true")
     a = ap.parse_args()
     n = a.classes
@@ -109,12 +115,11 @@ def main():
         ap.error("--classes must be 1-45")
     if not 0 <= a.uk_series <= 6:
         ap.error("a UK series holds at most 6 marks")
-    for flag, val in (("--us-freeform", a.us_freeform), ("--us-insufficient", a.us_insufficient),
-                      ("--us-extra-1000", a.us_extra_1000), ("--us-extensions", a.us_extensions)):
-        if val < 0:
-            ap.error("%s cannot be negative" % flag)
-    if a.us_freeform > n or a.us_insufficient > n:
-        ap.error("surcharged classes cannot exceed --classes")
+    if a.us_extra_1000 < 0 or a.us_extensions < 0:
+        ap.error("--us-extra-1000 and --us-extensions cannot be negative")
+    if a.us_extra_1000 and not a.us_freeform:
+        ap.error("--us-extra-1000 needs --us-freeform: the character fee exists only where free text was typed, "
+                 "and comes on top of the free-form fee")
     if a.us_extra_1000 > 1000:
         ap.error("--us-extra-1000 is a count of 1,000-character blocks (0-1000)")
     if a.us_extensions > MAX_EXTENSIONS:
@@ -131,12 +136,18 @@ def main():
          + (" Paper: the fees page gives no separate extra-class figure; the general GBP 60 is used, confirm on form TM3."
             if a.uk_paper and n > 1 else ""))
     show("US (USPTO, Section 1 or 44 application)", "USD",
-         us(n, a.us_intent_to_use, a.us_freeform, a.us_insufficient, a.us_extra_1000, a.us_extensions), US_URL,
-         "Upkeep per class: USD %d declaration of use in years 5-6 (USD %d with incontestability), USD %d "
+         us(n, a.us_intent_to_use, a.us_freeform, a.us_insufficient, a.us_extra_1000, a.us_extensions),
+         US_URL + " and " + US_EXTRA_URL,
+         "POSSIBLE EXTRAS, decided by the office and in the total above only if you passed the flag: USD 100 x every "
+         "class if required information is missing (--us-insufficient); USD 200 x every class once any goods are "
+         "typed as free text or an ID Manual fill-in field is misused (--us-freeform); USD 200 for each further "
+         "1,000 characters in a class that has free text, counting ALL characters of that class, ID Manual "
+         "entries, punctuation and spaces included (--us-extra-1000 N). Show them to the person as possible "
+         "extras with the second link. Upkeep per class: USD %d declaration of use in years 5-6 (USD %d with incontestability), USD %d "
          "declaration + renewal in years 9-10. Filed in the six-month grace period: USD %d more per class "
          "for the declaration alone, USD %d more per class for declaration + renewal together. A Madrid-based "
          "registration files a Section 71 declaration instead (USD %d, grace USD %d) and renews at WIPO, not "
-         "the USPTO. An applicant domiciled outside the US must be represented by a US-licensed attorney."
+         "the USPTO. An applicant domiciled outside the US must be represented by a US-licensed attorney (Madrid route: from the first refusal)."
          % (US["sec8"], US["sec8_15"], US["sec8_9"], US["grace"], US["grace_8_9"], US["sec8"], US["grace"]))
     show("EU (EUIPO, individual mark)", "EUR", eu(n, a.eu_paper), EU_URL,
          "Fee due within 1 month of filing. Opposition by a third party costs them EUR %d." % EU["opposition"],

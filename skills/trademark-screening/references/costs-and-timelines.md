@@ -22,9 +22,9 @@ A new brand, one mark, clean application (accepted goods wording, complete infor
 | Mark not yet in use: statement of use later | no such step | no such step | + $150 = **$500** | + 2 × $150 = **$1,000** |
 | Each six-month extension to show use | - | - | + $125 | + $250 |
 | Alternative first step | Right Start: £125 + £125 = £250 | (£125 + £30) × 2 = £310 | - | - |
-| Attorney | not included (not required by the pages read) | not included | not included (**required** if the owner is domiciled outside the US) | not included |
+| Attorney | not included (not required by the pages read) | not included | not included (**required** if the owner is domiciled outside the US; on the Madrid route, from the first refusal) | not included |
 
-Ways the US figure grows, per class: +$100 if required information is missing; +$200 if the goods are typed as free text instead of chosen from the ID Manual; +$200 for each further 1,000 characters of free text. Two classes with free-text goods: $700 + 2 × $200 = $1,100 before any statement of use.
+Ways the US figure grows (each is the office's call: show it as a possible extra with the link https://www.uspto.gov/trademarks/additional-fees-trademark-applications): +$100 × every class in the application if required information is missing; +$200 × every class in the application once any goods are typed as free text instead of chosen from the ID Manual; +$200 for each further 1,000 characters in a class that has free text, counting everything in that class, ID Manual entries included. Two classes with free-text goods: $700 + 2 × $200 = $1,100 before any statement of use.
 
 Ways the UK figure grows: +£60 for each series mark from the third to the sixth; £250 base instead of £205 on paper.
 
@@ -35,7 +35,7 @@ Ways the UK figure grows: +£60 for each series mark from the third to the sixth
 | First response from the office | Examination report in 2-3 weeks | Examination "may take a number of months" (no figure given) |
 | Time to answer an objection | 2 months | 3 months from the office action, one paid 3-month extension |
 | Publication for opposition | 2 months | 30 days (others can ask to extend) |
-| Registration if nothing goes wrong | After the 2-month publication period; "around 3 to 4 months" from application | In use: the next notice comes three to four months after the publication notice. Intent to use: notice of allowance about 8 weeks after publication, then up to 6 months (extendable to 36) to show use, then about 2 months to register |
+| Registration if nothing goes wrong | After the opposition period (2 months; 3 if someone filed a TM7A); "around 3 to 4 months" from application | In use: the next notice comes three to four months after the publication notice. Intent to use: notice of allowance about 8 weeks after publication, then up to 6 months (extendable to 36) to show use, then about 2 months to register |
 | Proof of use at filing | Not asked | Specimen required for a use-based application; mock-ups refused |
 | First upkeep | Renewal at 10 years: £245 + £60 per extra class | Declaration of use between years 5 and 6: $325 per class |
 | Next upkeep | Every 10 years | Declaration and renewal between years 9 and 10: $650 per class, then every 10 years |
@@ -55,4 +55,4 @@ The word in plain (standard) characters gives the widest cover, because it is no
 
 ## Order of filing when several countries matter
 
-A first application starts a six-month priority period: a later application elsewhere within that time can claim the first filing date (USPTO basis page for the US; EUIPO availability page for the EU). A common plan is therefore: file at home first, use the six months to see how the search and the launch go, then file abroad or through Madrid within the period. `scripts/deadlines.py --office us --event first_filing_abroad=YYYY-MM-DD` gives the last day (`--office eu` for the EU). If use in the US is some way off, the intent-to-use basis holds the date without a specimen.
+A first application starts a six-month priority period: a later application elsewhere within that time can claim the first filing date (USPTO basis page for the US; EUIPO availability page for the EU). A common plan is therefore: file at home first, use the six months to see how the search and the launch go, then file abroad or through Madrid within the period. Count the six months from the first filing date on the filing receipt. If use in the US is some way off, the intent-to-use basis holds the date without a specimen.

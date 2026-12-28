@@ -12,7 +12,7 @@ All figures and rules read on the linked gov.uk and legislation.gov.uk pages on 
 
 Words, sounds, logos, colours, or a combination (https://www.gov.uk/how-to-register-a-trade-mark/what-you-can-register). Refusal grounds are in `assess.md` (Trade Marks Act 1994 s.3) and conflicts with earlier marks in `assess.md` (s.5). The source pages do not describe a "standard character" choice in US terms; a word filed as plain text and a logo filed as an image are separate applications. Which to file first: the word alone gives cover that does not depend on the artwork; a logo application protects that artwork. If the budget allows only one and the word is distinctive, file the word.
 
-**Image requirements for a logo application were not on the pages read.** Read the upload step of the online form for format and size; `scripts/mark_image.py` gives a clean image on white to start from.
+**Image requirements for a logo application were not on the pages read.** Read the upload step of the online form for format and size.
 
 ## 3. Classes and terms
 
@@ -61,9 +61,9 @@ Sources: https://www.gov.uk/how-to-register-a-trade-mark and its "after you appl
 
 1. Apply online (or on paper) with: the mark; the owner's personal or company details; classes and terms.
 2. **Examination report within 2 to 3 weeks.** If it raises objections, there are **2 months** to resolve them.
-3. With no objections, or once they are resolved, the application is **published in the trade marks journal for 2 months**, during which anyone may oppose.
+3. With no objections, or once they are resolved, the application is **published in the trade marks journal for 2 months**, during which anyone may oppose. **The 2 months are not final**: anyone who files form TM7A ("notice of threatened opposition", online, no fee) within them has until the end of a **third month** to oppose. So "no opposition" can be said only after checking the record once 3 months have passed, or after 2 months if the record shows no TM7A. (https://www.gov.uk/government/publications/trade-marks-standard-opposition/guidance-standard-opposition-proceedings-before-the-trade-marks-tribunal, updated 18 Nov 2026, read 2026-12-28)
 4. If opposed, the choices are to talk to the opponent, withdraw, or defend (with legal costs). The mark cannot be registered for the opposed classes or terms until it is settled.
-5. Unopposed, the mark is registered after the 2-month publication period and a certificate is issued (the "about 10 weeks after publication" in earlier versions was not found on the pages opened on 2026-12-28: do not quote it). From application to grant "usually takes around 3 to 4 months" when there are no issues.
+5. Unopposed, the mark is registered after the opposition period (2 months, or 3 where a TM7A was filed) and a certificate is issued (the "about 10 weeks after publication" in earlier versions was not found on the pages opened on 2026-12-28: do not quote it). From application to grant "usually takes around 3 to 4 months" when there are no issues.
 6. After registration: report changes of name, address or ownership; renew every 10 years.
 
 The UK office checks for similar earlier marks itself, but the search before filing is still the applicant's protection against an opposition.
@@ -80,4 +80,4 @@ The fee list above is the full official cost. Requests for payment from other se
 
 ## Pack checklist
 
-Owner details exactly as they should appear on the register · the mark (word as text; logo image) · series or single · classes with IPO-accepted terms · standard or Right Start · fees from `scripts/fees.py` · the dates from `scripts/deadlines.py --office uk --event published=YYYY-MM-DD` once the examination report and publication dates are known · whether EU cover is also needed · date every figure was re-checked.
+Owner details exactly as they should appear on the register · the mark (word as text; logo image) · series or single · classes with IPO-accepted terms · standard or Right Start · fees from `scripts/fees.py` · the dates as printed on the office's notices (periods: `after-filing.md`) once the examination report and publication dates are known · whether EU cover is also needed · date every figure was re-checked.
