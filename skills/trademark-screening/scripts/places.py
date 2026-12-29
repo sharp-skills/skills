@@ -630,7 +630,7 @@ def verify(ledger_path, report_path=None):
     missing = [r for r in found if finding_links(r) and not _found_in(r, links, domains)]
     if missing:
         problems.append("%d namesake(s) in the ledger are not in the report. Add each with its link (one row in the "
-                        "'What was found' table, even for another line of business: risk Low, or higher if that mark is famous or well known in its trade; a registered domain "
+                        "'What was found' table, even for another line of business: risk Low, unless the well-known marks rule in assess.md rates it higher; a registered domain "
                         "goes under Domains), and make the summary line agree:\n%s"
                         % (len(missing), "\n".join("      %s: %s  %s" % (r["place"], r["seen"][:90],
                            finding_links(r)[0]) for r in missing)))
