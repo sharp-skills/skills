@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Any agent. Searching needs web search, web fetch or a browser; without them the skill hands over a few exact queries and reports nothing as checked. Scripts need Python 3.9+.
 metadata:
   author: SharpSkills
-  version: "2.4.2"
+  version: "2.4.3"
   category: legal
   tags: "trademark, trade mark, clearance, brand name, logo search, USPTO, UKIPO, EUIPO, Madrid, filing"
   sources: "uspto.gov, gov.uk, legislation.gov.uk, euipo.europa.eu, eur-lex.europa.eu, wipo.int; facts checked 2026-12-28"
@@ -63,7 +63,7 @@ Look at any artwork handed over, even for a name-only question: say if its lette
 
 ## Every answer
 
-**"None" always names its limit**, summary line too: "none in the results read at N places; K not checked". A namesake in another field still gets a row (Low; High if that mark is famous). An unconfirmed hit keeps its rank: "High if confirmed (record not opened)". **Risk only as far as the evidence goes**: a similar name on unrelated goods is no reason to rename, unless the earlier mark is famous; ordinary procedure dates are no warning sign (→ `references/assess.md`). No script output; one answer, or one file when asked for; "assumed" marks what the person did not say. **Fees and rules cite the official page URL and date read, never this skill or its files.** Professional fees: published fixed-fee prices searched on the day, as a range with source and date, or "get a quote"; never from memory. A filing pack only once the person decides to go ahead; with no recent search behind it, say so and search first.
+**"None" always names its limit**, summary line too: "none in the results read at N places; K not checked". A namesake in another field still gets a row (Low; higher if that mark is famous or well known in its trade). An unconfirmed hit keeps its rank: "High if confirmed (record not opened)". **Risk only as far as the evidence goes**: a similar name on unrelated goods is no reason to rename, unless that mark is famous; ordinary procedure dates are no warning sign (→ `references/assess.md`). No script output; one answer, or one file when asked for; "assumed" marks what the person did not say. **Fees and rules cite the official page URL and date read, never this skill or its files.** Professional fees: published fixed-fee prices searched on the day, as a range with source and date, or "get a quote"; never from memory. A filing pack only once the person decides to go ahead; with no recent search behind it, say so and search first.
 
 ## Scripts
 
