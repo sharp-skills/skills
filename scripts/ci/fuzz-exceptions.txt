@@ -12,3 +12,5 @@
 fail-open skills/governance-hooks/scripts/governance_check.py hook input=stdin -- a pre-tool-use hook that blocked on its own failure would wedge every session; the skill's design decision 1 requires it to allow
 accepts-unreadable skills/observability-tracing/scripts/trace_view.py -- a viewer for people, not a gate: it renders the readable lines of a half-written trace and names each malformed line on stderr; its self-test pins this
 accepts-unreadable skills/governance-hooks/scripts/governance_check.py drift-snapshot input=examples/demo/* -- the governed files are hashed as bytes, never parsed: any content is a valid thing to take a snapshot of
+not-fuzzed skills/trademark-screening/scripts/fees.py -- takes only command-line numbers and flags; it opens no file and reads no standard input
+not-fuzzed skills/trademark-screening/scripts/places.py -- a module, never run by itself; variants.py calls it, and is tested with the ledger and report it reads

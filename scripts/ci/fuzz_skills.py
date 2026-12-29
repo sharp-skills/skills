@@ -239,6 +239,10 @@ def replay(call, limit, hook, damaged=None):
             elif "new" in ref:
                 (tmp / "new" / str(ref["i"])).mkdir(parents=True)
                 args[ref["i"]] = ref["prefix"] + str(tmp / "new" / str(ref["i"]) / ref["new"])
+        cwd = skill / call["cwd"]
+        if call["cwd"].split("/")[0] == "..":       # the self-test ran the script from a folder outside the skill
+            cwd = tmp / "elsewhere"
+            cwd.mkdir()
         env = {k: v for k, v in os.environ.items() if k not in ("FUZZ_REC", "FUZZ_SKILL")}
         env.update({k: v.replace("{SKILL}", str(skill)) for k, v in call["env"].items()})
         if not damaged:
@@ -248,7 +252,7 @@ def replay(call, limit, hook, damaged=None):
             with open(tmp / "stdin", "w+b") as fh:
                 fh.write(stdin)
                 fh.seek(0)
-                r = subprocess.run([sys.executable] + call["pre"] + args, cwd=skill / call["cwd"], stdin=fh, env=env,
+                r = subprocess.run([sys.executable] + call["pre"] + args, cwd=cwd, stdin=fh, env=env,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=limit)
                 read_stdin = os.lseek(fh.fileno(), 0, os.SEEK_CUR) > 0      # the position is shared with the script
         except subprocess.TimeoutExpired:
