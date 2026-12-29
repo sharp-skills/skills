@@ -56,10 +56,12 @@ Scale, from https://www.uspto.gov/trademarks/basics/strong-trademarks: invented 
 |---|---|
 | High | Live mark; same or near-identical look, sound or meaning; same or closely related goods; or a famous mark |
 | Medium | Live mark; similar in one respect; related goods or the same buyers |
-| Low | Different overall impression, or unrelated goods, or a crowded shared element |
+| Low | Different overall impression, or unrelated goods and the earlier mark is not famous, or a crowded shared element |
 
 Ordinary procedure is not a warning sign. An open opposition window is a stage every application passes. One international application seeks protection "in all or any" of the Madrid members at once (https://www.wipo.int/en/web/madrid-system/how_to/file/index, read 2026-12-28), so the same date on its records in several countries is expected. Report such dates as facts; call a date suspicious only when a source says why.
 
 Never "no conflict" or "not confusingly similar": say what is shared and what differs. Between two tiers take the higher and say which fact would lower it. But do not inflate: Low stays Low, and a Low hit is not a reason to rename.
+
+**Famous marks reach unrelated goods.** US: the owner of a mark "widely recognized by the general consuming public of the United States" can act against dilution "regardless of the presence or absence of actual or likely confusion, of competition" (15 U.S.C. §1125(c), https://www.law.cornell.edu/uscode/text/15/1125). UK: a mark with a reputation can block or stop a similar sign whether or not the goods are similar, where the use without due cause takes unfair advantage of it or harms it (Trade Marks Act 1994 ss.5(3), 5(3A) and 10(3), https://www.legislation.gov.uk/ukpga/1994/26/section/5). Both read 2026-12-29. This is for household names: a shop, an app or a small company with the same name in another field keeps the Low rating. Say why you call a mark famous; whether it counts as one in law is a question for a lawyer.
 
 Options when a conflict is real (EUIPO availability page): negotiate or agree coexistence; file and risk opposition; challenge the earlier mark, for example for non-use; change the sign; or narrow the goods so they stop overlapping. Drafting a consent, a coexistence agreement, a cease-and-desist letter or an opposition is legal work: describe the option, do not draft it as ready to send.

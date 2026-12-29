@@ -657,7 +657,12 @@ expect 0 "      SKILL.md stays within 300 bytes of 2.4.0 (9,270)" test "$(wc -c 
 expect 0 "      step 1: every address on the plan" grep -q "every address it lists" "$K"
 expect 0 "      'none' names its limit" grep -q '"None" always names its limit' "$K"
 expect 0 "      the final check is the last step of a name check" grep -q "variants.py --verify <ledger> <draft>" "$K"
-expect 0 "      version 2.4.1" grep -q 'version: "2.4.1"' "$K"
+expect 0 "      version 2.4.2" grep -q 'version: "2.4.2"' "$K"
+expect 1 "      a famous mark is never Low because the goods differ: no unconditional Low left" \
+  grep -rnE "(field|goods|business)[^.|]*[( ]Low([).]| [(]|; [^H])" "$K" "$ROOT/references" "$ROOT/assets" "$ROOT/scripts/places.py"
+expect 0 "      assess.md: the US law on famous marks, with its link" grep -q "uscode/text/15/1125" "$ROOT/references/assess.md"
+expect 0 "      assess.md: the UK law on marks with a reputation" grep -qF "5(3A)" "$ROOT/references/assess.md"
+expect 0 "      and a small namesake in another field stays Low" grep -q "same name in another field keeps the Low rating" "$ROOT/references/assess.md"
 expect 0 "      2: asking for a check is the consent to look the name up" grep -q "Asking for a check is the consent to look the name up" "$K"
 expect 0 "      2: ask-first kept for artwork, posting, paid services, confidential names" grep -q "uploading unreleased artwork, posting anywhere, a paid or account service, or if the person called the name confidential" "$K"
 expect 1 "      2: the old blanket ask-first rule is gone" grep -q "Ask before sending an unreleased name" "$K"
