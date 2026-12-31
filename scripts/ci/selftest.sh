@@ -105,7 +105,7 @@ if [ "$MODE" != semgrep ]; then
 
   R=$T/drift; skill "$R" demo
   script "$R" demo flag.py 'import os, sys; open(sys.argv[1]).read(); sys.exit(0 if os.path.exists(os.environ["FLAG"]) else 3)'
-  printf 'FLAG=$(mktemp) || exit 2\nexport FLAG\npython3 ../scripts/flag.py good.json; code=$?\nrm -f "$FLAG"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
+  printf 'FLAG=$(mktemp -d) || exit 2\nexport FLAG\npython3 ../scripts/flag.py good.json; code=$?\nrm -rf "$FLAG"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
   want 2 "REPLAY DIFFERS  skills/demo/scripts/flag.py" "a call that cannot be repeated faithfully" fuzz "$R"
 
   # --- exact replay: damage reaches standard input and temporary files outside the skill ---

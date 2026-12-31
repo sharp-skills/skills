@@ -727,7 +727,7 @@ def twice(word):
             r["outcome"], r["seen"] = "not checked", word
     return f
 pair("once", led(twice("timed out")), "")
-pair("twice", led(twice("timed out twice")), "")
+pair("twice", led(twice("timed out twice")), "- web search, name + what it is: timed out twice")
 for tag, link, cited in (
         ("wiki", "https://wiki.example/index.php?title=Bright_Harbour", None),
         ("maps", "https://www.google.com/maps/search/Bright+Harbour", None),
