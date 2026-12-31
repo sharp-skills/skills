@@ -52,9 +52,16 @@ OFFICES = {
 }
 
 
-# The rows of a log that searched a trade mark register, not the web or a store.
-REGISTER_RE = re.compile(r"uspto|tmsearch|trade ?mark|uk ?ipo|euipo|tmview|wipo|global brand|madrid|intellectual property|"
-                         r"\b(ip office|ip australia|dpma|inpi|cipo|cnipa|jpo|boip|ukrpatent)\b", re.I)
+# The rows of a log that searched a trade mark register, not the web or a store: the source is one of the
+# names this script writes into a new log, or it is marked by the person as "register: <office>". The
+# source is not searched for telling words: "web search for trademarks" is a web search.
+REGISTERS = ("USPTO trademark search", "UK IPO search", "TMview", "WIPO Global Brand Database", "Madrid Monitor")
+REGISTER_MARK = "register:"
+
+
+def is_register(source):
+    low = re.sub(r"\s+", " ", source.strip().lower())
+    return low in [r.lower() for r in REGISTERS] or (low.startswith(REGISTER_MARK) and places.words_of(low[len(REGISTER_MARK):]) != [])
 
 
 def is_date(text):
@@ -94,7 +101,7 @@ def check_log(path):
             continue
         by_status[st] = by_status.get(st, 0) + 1
         src = per_source.setdefault(r["source"], {"run": 0, "cut": 0, "other": 0, "total": 0, "opened": 0, "seen": 0})
-        register_run = register_run or (st == "run" and REGISTER_RE.search(r["source"]) is not None)
+        register_run = register_run or (st == "run" and is_register(r["source"]))
         if st in ("run", "cut off"):
             src["run" if st == "run" else "cut"] += 1
             if not is_date((r["date_run"] or "").strip()):
@@ -132,7 +139,9 @@ def check_log(path):
         else:
             lines.append("%s: NOT CHECKED (%d queries not run, failed or refused)." % (name, v["other"]))
     if not register_run:
-        lines.append("No register was searched. Title the report 'analysis only: no register searched'.")
+        lines.append("No register was searched. Title the report 'analysis only: no register searched'. (A row counts "
+                     "as a register search when its status is 'run' and its source is exactly one of: %s; for any other "
+                     "office write the source as '%s <office>'.)" % (", ".join(REGISTERS), REGISTER_MARK))
     return problems, lines
 
 
@@ -212,7 +221,8 @@ def main():
     ap.add_argument("--kind", choices=places.KINDS, help="what the name is for: picks the places to open")
     ap.add_argument("--what", default="", help='what is sold, in a few words, e.g. "invoicing app for plumbers"')
     ap.add_argument("--store", nargs="*", default=[], metavar="CC",
-                    help="two-letter country codes of the app stores to search (default: from --countries)")
+                    help="two-letter country codes of the app and podcast stores to search (default: from --countries); "
+                         "the map is always searched in the countries of --countries")
     ap.add_argument("--ledger", metavar="FILE", help="write the places as a ledger to fill while searching")
     ap.add_argument("--verify", nargs="+", metavar=("LEDGER", "REPORT"),
                     help="check a filled ledger against the finished report (give both files)")
@@ -363,14 +373,14 @@ def main():
         wr = csv.writer(buf)
         wr.writerow(COLUMNS)
         for label, q in queries if "us" in countries else []:
-            wr.writerow(["", "USPTO trademark search", q, label, "", "", "not run", ""])
-        registers = [src for c, src in (("uk", "UK IPO search"), ("eu", "TMview"), ("intl", "WIPO Global Brand Database"),
-                                        ("intl", "Madrid Monitor")) if c in countries]
+            wr.writerow(["", REGISTERS[0], q, label, "", "", "not run", ""])
+        registers = [REGISTERS[n] for c, n in (("uk", 1), ("eu", 2), ("intl", 3), ("intl", 4)) if c in countries]
         for v in plain:
             for src in ["web search", "app stores"] + registers:
                 wr.writerow(["", src, cell(v), "", "", "", "not run", ""])
         path = write_new(path, buf.getvalue())
-        print("wrote %s (every row starts as 'not run'; statuses: %s)" % (path, ", ".join(STATUSES)))
+        print("wrote %s (every row starts as 'not run'; statuses: %s). Keep the source names as written; a search "
+              "of another office's register gets the source '%s <office>'" % (path, ", ".join(STATUSES), REGISTER_MARK))
 
 
 if __name__ == "__main__":

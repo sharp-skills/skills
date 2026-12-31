@@ -55,8 +55,32 @@ for f in huge-number deep-nesting not-utf8; do
 done
 python3 "$P" --spec spec.json --output "$T/not-utf8.txt" >/dev/null 2>&1; code=$?
 [ $code -eq 1 ] && echo "PASS  prose not-utf8 in the model's output -> exit 1 (re-ask)" || { echo "FAIL  prose not-utf8 (got $code, want 1)"; fail=1; }
+for s in '{"properties": []}' '{"required": "verdict"}' '{"required": [], "properties": {}}' '{"title": "checks nothing"}' \
+    '{"properties": {"verdict": "string"}}' '{"properties": {"verdict": {"type": "text"}}}' \
+    '{"properties": {"verdict": {"type": ["string"]}}}' '{"properties": {"verdict": {"enum": "approve"}}}' \
+    '{"properties": {"verdict": {"type": "string", "minimum": "0"}}}'; do
+  printf '%s' "$s" > "$T/odd.schema.json"
+  python3 "$V" --schema "$T/odd.schema.json" --output "$JV/out.clean.txt" >/dev/null 2>&1; code=$?
+  [ $code -eq 2 ] && echo "PASS  json a schema the check cannot apply: $s -> exit 2" || { echo "FAIL  json schema $s (got $code, want 2)"; fail=1; }
+done
+printf '{"required": ["action"], "properties": {"note": {"type": "null"}}, "title": "kept"}' > "$T/odd.schema.json"
+python3 "$V" --schema "$T/odd.schema.json" --output "$JV/out.clean.txt" >/dev/null 2>&1; code=$?
+[ $code -eq 0 ] && echo "PASS  json a schema with a title and a null type still works -> exit 0" || { echo "FAIL  json plain schema refused (got $code, want 0)"; fail=1; }
 python3 "$V" --schema "$T/huge-number.txt" --output "$JV/out.clean.txt" >/dev/null 2>&1; code=$?
 [ $code -eq 2 ] && echo "PASS  json the same damage in the schema -> exit 2 (caller's input)" || { echo "FAIL  json damaged schema (got $code, want 2)"; fail=1; }
+
+# a number that is nan or infinity passes every comparison: in the model's output it is a problem (1),
+# as a bound in the caller's schema it is bad input (2)
+for value in NaN 1e999 -Infinity; do
+  printf '{"action": "approve", "confidence": %s}' "$value" > "$T/odd-number.txt"
+  out=$(python3 "$V" --schema "$JV/out.schema.json" --output "$T/odd-number.txt" 2>&1); code=$?
+  [ $code -eq 1 ] && echo "$out" | grep -q "not a finite number" && echo "PASS  json confidence $value in the output -> exit 1" || { echo "FAIL  json confidence $value (got $code, want 1)"; fail=1; }
+done
+for value in NaN 1e999 '"100"' true; do
+  printf '{"properties": {"confidence": {"type": "number", "minimum": 0, "maximum": %s}}}' "$value" > "$T/odd-schema.json"
+  python3 "$V" --schema "$T/odd-schema.json" --output "$JV/out.badenum.txt" >/dev/null 2>&1; code=$?
+  [ $code -eq 2 ] && echo "PASS  json maximum $value in the schema -> exit 2" || { echo "FAIL  json maximum $value (got $code, want 2)"; fail=1; }
+done
 
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

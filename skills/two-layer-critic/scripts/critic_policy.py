@@ -46,9 +46,23 @@ def load_policy(path: str | None) -> dict:
     policy = dict(DEFAULT_POLICY)
     if path:
         try:
-            policy.update(json.loads(Path(path).read_text(encoding="utf-8")))
+            custom = json.loads(Path(path).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             die(f"cannot read policy {path}: {exc}")
+        if not isinstance(custom, dict):
+            die(f"policy must be a JSON object: {path}")
+        policy.update(custom)
+    # Every setting is checked for type before use: a cap that is text or infinity caps nothing, and a
+    # list given as one word would be read letter by letter.
+    cap = policy.get("max_findings")
+    if not isinstance(cap, int) or isinstance(cap, bool) or cap < 0:
+        die(f"policy max_findings must be a whole number, zero or more: {str(cap)[:40]!r}")
+    for key in ("verdicts", "severities", "required_finding_fields"):
+        value = policy.get(key, [])
+        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+            die(f"policy {key} must be a list of text")
+    if not isinstance(policy.get("tiers", {}), dict):
+        die("policy tiers must be an object")
     return policy
 
 
@@ -86,7 +100,7 @@ def cmd_validate(args) -> int:
     if not isinstance(findings, list):
         violations.append("findings must be a list (structured or it didn't happen)")
         findings = []
-    cap = int(policy.get("max_findings", 3))
+    cap = policy["max_findings"]
     if len(findings) > cap:
         violations.append(
             f"{len(findings)} findings > cap {cap} — an uncapped reviewer "

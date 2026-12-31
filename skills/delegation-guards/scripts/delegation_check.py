@@ -154,9 +154,14 @@ def main() -> int:
     nodes = tree.get("nodes")
     if not isinstance(nodes, list) or not nodes:
         die("tree has no non-empty 'nodes' list")
-    max_depth = pol.get("max_depth", 3)
-    max_fanout = pol.get("max_fanout", 5)
-    max_total = pol.get("max_total", 20)
+    limits = []
+    for key, default in (("max_depth", 3), ("max_fanout", 5), ("max_total", 20)):
+        value = pol.get(key, default)
+        # A whole number, zero or more. Text, true/false, nan or infinity would let any tree through.
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            die(f"policy {key} must be a whole number, zero or more: {str(value)[:40]!r}")
+        limits.append(value)
+    max_depth, max_fanout, max_total = limits
 
     parent, children = build(nodes)
 

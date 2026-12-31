@@ -44,5 +44,17 @@ out=$(python3 "$L" check-staleness --file learnings.stale.json --max-age-days 14
 echo "$out" | grep -q "STALE" && echo "PASS  staleness message names the failure" \
   || { echo "FAIL  stale message"; fail=1; }
 
+# a limit that is not a finite number is bad input (2): compared with nan, the stale store reads as fresh
+for value in nan inf -1; do
+  python3 "$L" check-staleness --file learnings.stale.json --max-age-days=$value >/dev/null 2>&1; code=$?
+  [ $code -eq 2 ] && echo "PASS  --max-age-days $value -> exit 2" || { echo "FAIL  --max-age-days $value (got $code, want 2)"; fail=1; }
+done
+cp learnings.stale.json "$TMP/copy.json"
+for value in nan 2; do
+  python3 "$L" record --file "$TMP/copy.json" --agent analyst --confidence 90 --alpha=$value >/dev/null 2>&1; code=$?
+  [ $code -eq 2 ] && echo "PASS  --alpha $value -> exit 2" || { echo "FAIL  --alpha $value (got $code, want 2)"; fail=1; }
+done
+cmp -s learnings.stale.json "$TMP/copy.json" && echo "PASS  ... and the store is left as it was" || { echo "FAIL  store changed by a refused record"; fail=1; }
+
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

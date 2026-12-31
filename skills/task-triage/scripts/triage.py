@@ -42,13 +42,31 @@ def load_json(path: str, what: str) -> dict:
         die(f"cannot read {what} {path}: {exc}")
 
 
-def object_span(text: str) -> tuple[int, int]:
-    """Where the JSON object in a model's answer starts and ends; (-1, -1) if there is none. Prose or a code
-    fence around it is fine. An object inside a list is not the answer that was asked for."""
-    a, b = text.find("{"), text.rfind("}")
-    if a == -1 or b < a or text[:a].rstrip().endswith("[") or text[b + 1:].lstrip().startswith("]"):
-        return -1, -1
-    return a, b
+def answer_object(text: str) -> dict | None:
+    """The one JSON object in a model's answer, or None. Prose and a code fence around it are fine.
+    The text is read from the left; at every "{" or "[" one whole JSON value is read and stepped over, so
+    an object inside a list is never taken for the answer. Exactly one object must be found this way, and
+    no bracket or brace may be left outside the values read: an answer that is cut off, that sits inside
+    a damaged list or that holds two objects is no answer. Nor is an object that gives a key twice."""
+    def once(pairs):
+        if len({key for key, _ in pairs}) != len(pairs):
+            raise ValueError("a key is given twice")
+        return dict(pairs)
+
+    decoder, found, at = json.JSONDecoder(object_pairs_hook=once), [], 0
+    while at < len(text):
+        if text[at] in "{[":
+            try:
+                value, at = decoder.raw_decode(text, at)
+            except (ValueError, RecursionError):
+                return None
+            if isinstance(value, dict):
+                found.append(value)
+        elif text[at] in "}]":
+            return None
+        else:
+            at += 1
+    return found[0] if len(found) == 1 else None
 
 
 def classify_external(goal: str, cmd: str, templates: dict) -> dict | None:
@@ -61,34 +79,80 @@ def classify_external(goal: str, cmd: str, templates: dict) -> dict | None:
     try:
         r = subprocess.run(shlex.split(cmd) + [prompt],
                            capture_output=True, text=True, timeout=60)
-        a, b = object_span(r.stdout)
-        if a != -1 and b != -1:
-            d = json.loads(r.stdout[a:b + 1])
-            extra = d.get("extra_groups", [])
-            if d.get("template") in templates and isinstance(extra, list) and all(isinstance(g, str) for g in extra):
-                return d
+        d = answer_object(r.stdout)
+        if d is None or not isinstance(d.get("template"), str) or d["template"] not in templates:
+            return None
+        extra = d.get("extra_groups", [])
+        if not isinstance(extra, list) or any(not isinstance(g, str) for g in extra):
+            return None
+        return {"template": d["template"], "extra_groups": extra}
     except Exception:
-        pass
-    return None
+        return None
 
 
-def check_patterns(cfg: dict) -> None:
-    """Every rule must be readable before any is applied: a force rule that is skipped in silence
-    leaves a compliance group out of the crew."""
-    pairs = []
-    for key in ("template_keywords", "force_rules"):
+def check_config(cfg) -> None:
+    """Every part of the config is checked for type before any of it is used, and all of it whichever
+    route the goal takes: a rule that is skipped in silence, or read as something it is not, leaves a
+    compliance group out of the crew. A rule is a JSON list [name, pattern], never an object."""
+    if not isinstance(cfg, dict):
+        die("config must be a JSON object")
+
+    def names(value, where: str, known=None) -> None:
+        if not isinstance(value, list) or any(not isinstance(v, str) or not v for v in value):
+            die(f"{where} must be a list of names")
+        for v in value if known is not None else []:
+            if v not in known:
+                die(f"{where} names {v!r}, which is not defined")
+
+    def table(key: str) -> dict:
+        value = cfg.get(key, {})
+        if not isinstance(value, dict):
+            die(f"{key} must be an object")
+        return value
+
+    def pattern(value, where: str) -> None:
+        if not isinstance(value, str) or not value:
+            die(f"{where}: the pattern must be a non-empty string")
+        try:
+            re.compile(value)
+        except Exception as exc:        # not a pattern, or one too big to build
+            die(f"{where}: bad pattern {value[:100]!r}: {type(exc).__name__}")
+
+    if "core" in cfg:
+        names(cfg["core"], "core")
+    groups, templates, short_routes = table("groups"), table("templates"), table("short_routes")
+    for name, members in groups.items():
+        names(members, f"groups.{name}")
+    for name, wanted in templates.items():
+        names(wanted, f"templates.{name}", groups)
+    if templates and cfg.get("default_template") not in templates:
+        die(f"default_template {cfg.get('default_template')!r} is not in templates")
+    for key, known in (("template_keywords", templates), ("force_rules", groups)):
         rules = cfg.get(key, [])
         if not isinstance(rules, list):
             die(f"{key} must be a list of [name, pattern] pairs")
-        pairs += [(key, rule) for rule in rules]
-    for route, short in (cfg.get("short_routes") or {}).items():
-        pairs += [(f"short_routes.{route}.extras", rule) for rule in (short.get("extras") or {}).items()]
-    for where, rule in pairs:
-        try:
-            name, pattern = rule
-            re.compile(pattern)
-        except (re.error, OverflowError, TypeError, ValueError) as exc:
-            die(f"{where}: bad rule {str(rule)[:100]}: {exc}")
+        for number, rule in enumerate(rules, 1):
+            where = f"{key} rule {number}"
+            if not isinstance(rule, list) or len(rule) != 2:
+                die(f"{where}: bad rule {str(rule)[:100]}: must be a [name, pattern] pair")
+            names(rule[:1], where, known)
+            pattern(rule[1], where)
+    for route, short in short_routes.items():
+        where = f"short_routes.{route}"
+        names([route], where, templates)
+        if not isinstance(short, dict):
+            die(f"{where} must be an object")
+        names(short.get("core"), f"{where}.core")
+        if not short["core"]:           # a short route replaces the spine: with no core it routes to nobody
+            die(f"{where}.core must name at least one agent")
+        extras = short.get("extras", {})
+        if not isinstance(extras, dict):
+            die(f"{where}.extras must be an object of group: pattern")
+        for group, value in extras.items():
+            names([group], f"{where}.extras", groups)
+            pattern(value, f"{where}.extras.{group}")
+    if not isinstance(cfg.get("registry_agents_path", ""), str):
+        die("registry_agents_path must be a string")
 
 
 def keyword_template(goal: str, cfg: dict) -> str:
@@ -100,11 +164,11 @@ def keyword_template(goal: str, cfg: dict) -> str:
 
 
 def resolve(goal: str, cfg: dict, llm_cmd: str | None = None) -> dict:
+    check_config(cfg)
     templates: dict = cfg.get("templates") or {}
     groups: dict = cfg.get("groups") or {}
     if not templates or "core" not in cfg:
         die("config needs 'core' (mandatory spine) and 'templates'")
-    check_patterns(cfg)
 
     llm = classify_external(goal, llm_cmd, templates) if llm_cmd else None
     template = (llm or {}).get("template") or keyword_template(goal, cfg)
@@ -128,7 +192,7 @@ def resolve(goal: str, cfg: dict, llm_cmd: str | None = None) -> dict:
         # Rule guards TRUMP the classifier: compliance groups cannot be
         # under-scoped by a cheap model's optimism.
         for grp, pattern in cfg.get("force_rules") or []:
-            if re.search(pattern, goal, re.IGNORECASE) and grp in groups:
+            if re.search(pattern, goal, re.IGNORECASE):
                 if grp not in selected:
                     forced.append(grp)
                 selected.add(grp)

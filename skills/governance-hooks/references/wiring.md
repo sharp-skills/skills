@@ -29,6 +29,12 @@ Field notes:
   the hook disabled by an annoyed human — the fail-open failure mode.
 - `drift_files` are globs relative to `--root`. Put the sources of truth
   here (registry, protocols) — and `zones.json` itself.
+- Every rule is checked for type before any is used: a glob or pattern must be
+  a non-empty string, a no-touch rule an object with a `path`, a `drift_files`
+  entry a relative pattern. A rule of another type is named, whichever list it
+  is in and whether or not an earlier rule already matched. The direct commands
+  then exit 2; `hook` warns on stderr, applies the healthy rules and otherwise
+  allows (it fails open by design).
 
 ## Hook wiring (pre-tool-use)
 

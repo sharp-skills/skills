@@ -45,6 +45,24 @@ unnoticed, and so does a branch that the self-test never takes.
 Every file under `scripts/` has to be exercised this way, so a skill with scripts needs a self-test that runs each
 of them on a file or on standard input. The few exceptions are listed, each with its reason, in
 `scripts/ci/fuzz-exceptions.txt`. Self-tests keep temporary files in a folder made with `mktemp -d`.
+
+The check can only repeat a call it was able to follow, so a self-test keeps to three rules; a call that breaks one
+is reported and fails the check, it is never skipped:
+
+- start a script as `python3 <script> ...` (or `python`), found on `PATH`: no path to an interpreter, no `-I`, `-E`
+  or `-S`, no change to `PATH`; a script's first line, if it has one, is `#!/usr/bin/env python3`;
+- every input file is inside the skill, or is named by its path in an argument or in a variable the self-test sets;
+- a script reads standard input from start to end and does not reposition it.
+
+The first rule is checked by reading the skill's shell files, not by watching what runs. So the check cannot notice
+an interpreter whose path is worked out while the self-test runs, or one started under a name without "python" in
+it. What it does notice is the fixture such a call reads: every file under `examples/` that is not a `.py`, `.sh` or
+`.md` file must be read by at least one repeated call. A call made that way with temporary files only is not
+repeated, and nothing says so. Reviewers of a self-test look for it.
+
+A checker takes every limit, threshold, pattern and rule only after checking its type. Text where a number is
+expected, `NaN`, infinity or a rule of the wrong shape is refused with exit 2 and named; it is not skipped and not
+replaced by a default, because either would quietly switch the check off. The self-test shows this for each setting.
 Run both checks locally before you push; `sh scripts/ci/selftest.sh` shows what each of them catches.
 
 A skill is **not acceptable** when it contains:

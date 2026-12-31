@@ -786,6 +786,142 @@ expect 0 "log: a name such as =1+1" "$PY" "$S/variants.py" "=1+1" --countries uk
 expect 1 "      starts no cell as a formula" grep -qE '(^|,)"?[=+@-]' "$TMP/l-formula.csv"
 expect 0 "      and is still there as text" grep -q "'=1+1" "$TMP/l-formula.csv"
 
+echo "== 2.4.5: links, reasons, registers and stores are read by fixed rules, not by likeness"
+"$PY" - "$S" "$TMP" <<'PYEOF246'
+import sys
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import places
+tmp = sys.argv[2]
+kind, rows = places.plan("Bright Harbour", "software", "app", ["uk"])
+def led(change, extra=""):
+    out = []
+    for r in rows:
+        r = dict(r)
+        if r["outcome"] == "?":
+            r["outcome"], r["seen"] = "none", "read"
+        change(r)
+        out.append(r)
+    return places.ledger_text("bright harbour", kind, out, {"name": "Bright Harbour", "kind": "software", "what": "app",
+                                                              "countries": ["uk"], "stores": []}) + extra
+nc = "\n".join(places.nc_line(r) for r in rows if r["outcome"] != "?")
+def pair(tag, ledger, report):
+    open("%s/s-%s.txt" % (tmp, tag), "w", encoding="utf-8").write(ledger)
+    open("%s/s-%s.md" % (tmp, tag), "w", encoding="utf-8").write("# R\n\n" + report + "\n\n" + nc + "\n")
+def reason(place, why):
+    def f(r):
+        if r["place"].startswith(place):
+            r["outcome"], r["seen"] = "not checked", why
+    return f
+WEB, SHOP = "web search, name + what", "Gumroad shop"
+for tag, place, why in (
+        ("again", WEB, "Timed out once, did not try again"),
+        ("no403", WEB, "The site did not return 403, I skipped it"),
+        ("never", WEB, "the person never declined, I did not ask"),
+        ("failed-twice", WEB, "failed twice: HTTP 502 both times"),
+        ("no-tool", WEB, "no web-search tool: this session has page fetch only"),
+        ("refused", WEB, "Site refused: 429"),
+        ("declined", WEB, "the person declined: wants it kept quiet until launch")):
+    pair(tag, led(reason(place, why)), "- web search, name + what it is: " + why)
+# an address: more than half must be read unless the reason is one of the fixed openings
+def many(why):
+    def f(r):
+        if r["outcome"] == "none" and r["address"].startswith("http"):
+            r["outcome"], r["seen"] = "not checked", why
+    return f
+for tag, why in (("addr-loose", "no 403 here, the download just failed"), ("addr-refused", "site refused: 403")):
+    text = led(many(why))
+    pair(tag, text, "\n".join(places.nc_line(dict(zip(("outcome", "place", "address", "seen"), l.split(" | ", 3))))
+                              for l in text.splitlines() if l.startswith("not checked | ")))
+same = lambda r: None
+found = lambda link: "found | a page | - | Bright Harbour, someone %s\n" % link
+for tag, link, cited in (
+        ("apos-cut", "https://a.example/brands/James'/products", "https://a.example/brands/James"),
+        ("apos-whole", "https://a.example/brands/James'/products", None),
+        ("port0", "https://a.example:0/a", "https://a.example/a"),
+        ("paren-cut", "https://a.example/wiki/Alpha_(film)", "https://a.example/wiki/Alpha_(film"),
+        ("paren-whole", "https://a.example/wiki/Alpha_(film)", "See https://a.example/wiki/Alpha_(film)."),
+        ("paren-markdown", "https://a.example/wiki/Alpha_(film)", "[the film](https://a.example/wiki/Alpha_(film))"),
+        ("markdown-twice", "https://a.example/bh", "[https://a.example/bh](https://a.example/bh)"),
+        ("brackets", "https://a.example/bh", "(see https://a.example/bh), [https://a.example/bh]."),
+        ("ref", "https://a.example/item?ref=1", "https://a.example/item?ref=2"),
+        ("uo-elsewhere", "https://a.example/item?uo=4", "https://a.example/item?uo=5"),
+        ("uo-store", "https://apps.apple.com/gb/app/bright-harbour/id1234567890?uo=4", "https://apps.apple.com/gb/app/bright-harbour/id1234567890"),
+        ("tracking", "https://a.example/item?id=7", "https://www.a.example/item?utm_source=x&id=7&fbclid=y&gclid=z"),
+        ("stop-in-name", "https://a.example/wiki/Acme_Inc.", "https://a.example/wiki/Acme_Inc"),
+        ("stop-in-name-same", "https://a.example/wiki/Acme_Inc.", "https://a.example/wiki/Acme_Inc."),
+        ("stop-after", "https://a.example/bh", "It is at https://a.example/bh."),
+        ("backslash", "https://a.example/a", "https://a.example/a\\b"),
+        ("cell", "https://a.example/bh", "|https://a.example/bh|"),
+        ("login", "https://a.example/bh", "https://someone@a.example/bh"),
+        ("ledger-bracket", "(https://a.example/bh)", "https://a.example/bh")):
+    pair(tag, led(same, found(link)), cited or link)
+head = "date_run,source,query_or_image,filters,total_results,results_opened,status,notes\n"
+for tag, source in (("words", "web search for trademarks"), ("bare", "IPOS"), ("marked", "register: IPOS"),
+                    ("template", "USPTO trademark search"), ("monitor", "madrid monitor"), ("empty-mark", "register:")):
+    open("%s/r-%s.csv" % (tmp, tag), "w").write(head + "2026-12-28,%s,Amber,,1,1,run,\n" % source)
+PYEOF246
+w() { expect "$1" "$2" "$PY" "$S/variants.py" --verify "$TMP/s-$3.txt" "$TMP/s-$3.md"; }
+w 1 "reason: 'timed out once, did not try again' is not a second try" again
+has "      the check prints the openings it takes" "'failed twice' or 'timed out twice'"
+has "      all of them" "'the person declined', 'denied by permission', 'site refused', 'no web-search tool'"
+w 1 "reason: naming 403 while saying it did not happen is no refusal" no403
+w 1 "reason: 'the person never declined' is no refusal" never
+w 0 "reason: 'failed twice: ...' closes a web search" failed-twice
+w 0 "reason: 'no web-search tool: ...' closes it" no-tool
+w 0 "reason: 'Site refused: 429' closes it, capitals aside" refused
+w 0 "reason: 'the person declined: ...' closes it" declined
+w 1 "reason: addresses left unread with loose wording" addr-loose
+has "      says which openings pass" "passes when the reason starts with 'the person declined' or 'denied by permission' or 'site refused'"
+w 0 "reason: the same addresses, each 'site refused: 403'" addr-refused
+expect 0 "the ledger itself lists the openings" "$PY" "$S/variants.py" "Bright Harbour" --kind software --countries uk --ledger "$TMP/ledger-openings.txt"
+expect 0 "      for any place" grep -q "'the person declined', 'denied by permission', 'site refused', 'for the person to open'" "$TMP/ledger-openings.txt"
+expect 0 "      and for a web search" grep -q "'no web-search tool', 'failed twice', 'timed out twice'" "$TMP/ledger-openings.txt"
+w 1 "links: cut at an apostrophe before a slash, it is another page" apos-cut
+w 0 "      whole, it is the same" apos-whole
+w 1 "links: port 0 is not the usual port" port0
+w 1 "links: without its closing bracket, it is another page" paren-cut
+w 0 "      whole, with the sentence's full stop after it, it is the same" paren-whole
+w 0 "      and inside a markdown link" paren-markdown
+w 0 "links: a markdown link whose text is the address" markdown-twice
+w 0 "links: brackets around a link are not part of it" brackets
+w 1 "links: ?ref=1 and ?ref=2 are two records" ref
+w 1 "links: ?uo= counts on any site" uo-elsewhere
+w 0 "      but not on Apple's stores, where it only says where the visitor came from" uo-store
+w 0 "links: utm_, fbclid and gclid are left out, www. and the order too" tracking
+w 1 "links: a full stop that belongs to the page name is kept" stop-in-name
+w 0 "      cited with it, it is the same" stop-in-name-same
+w 0 "      a full stop after a link in the report ends the sentence" stop-after
+w 1 "links: a backslash does not end a link" backslash
+w 0 "links: the bars of a table cell are not part of it" cell
+w 1 "links: a login in the address makes it another address" login
+w 1 "links: in the ledger a link is read whole, bracket and all" ledger-bracket
+has "      and the check says so" "read whole, up to the next space"
+c() { expect 0 "$1" "$PY" "$S/variants.py" --check "$TMP/r-$2.csv"; }
+c "log: 'web search for trademarks' is a web search" words
+has "      no register was searched" "No register was searched"
+c "log: a register this script does not name, unmarked" bare
+has "      not counted" "No register was searched"
+has "      and the check says how to mark it" "write the source as 'register: <office>'"
+c "log: the same register, marked" marked
+lacks "      counts" "No register was searched"
+c "log: a source name from the log template" template
+lacks "      counts" "No register was searched"
+c "log: another, capitals aside" monitor
+lacks "      counts" "No register was searched"
+c "log: the mark without an office" empty-mark
+has "      does not count" "No register was searched"
+expect 0 "--store chooses the app stores" "$PY" "$S/variants.py" "Amber" --kind software --countries us --store de
+has "      the German one" "country=de"
+lacks "      and not the US one" "country=us"
+expect 0 "--store does not move the map" "$PY" "$S/variants.py" "Amber" --kind local --what cafe --countries us eu --store de
+has "      the US is still searched" "search?q=amber&countrycodes=us"
+has "      and so is the map without a country limit" "search?q=amber&format=jsonv2"
+lacks "      no map search for the store's country" "countrycodes=de"
+expect 0 "the reference says the same about reasons" grep -q "starts with one of" "$ROOT/references/search.md"
+expect 0 "      about links" grep -q "read whole, up to the next space" "$ROOT/references/search.md"
+expect 0 "      about --store" grep -q "The map follows \`--countries\`" "$ROOT/references/search.md"
+expect 0 "      and about register rows in a log" grep -q "register: <office>" "$ROOT/references/search.md"
+
 echo
 echo "passed $pass, wrong $fail, skipped groups $skip"
 [ "$fail" = 0 ]

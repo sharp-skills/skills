@@ -39,7 +39,8 @@ Do not use this for taste. Cross-model verification earns its cost on *completen
 # deterministic floor only
 python3 .../verify_handoff.py handoff.json --spec handoff-spec.json
 
-# with a cross-model verifier (any CLI; prompt as last arg; JSON verdict on stdout)
+# with a cross-model verifier (any CLI; prompt as last arg; one JSON object on stdout:
+# {"gaps": [text, ...], "contradictions": [text, ...]}; any other answer counts as no verdict)
 python3 .../verify_handoff.py handoff.json --spec handoff-spec.json \
     --upstream blueprint.json --verifier-cmd "some-model-cli --json"
 ```

@@ -20,6 +20,8 @@ Exit convention (hook-native, deliberate — see SKILL.md design decision 1):
   2 = block, with an explanation for the model on stderr. Also, for every command
       including `hook`: the config is missing or is not a JSON object. Without
       rules nothing is guarded, so that is loud and blocking, not silent.
+      Also, for every command but `hook`: any rule or setting of the wrong type.
+      Each is checked before use and named, whichever list it is in.
 
 Stdlib only. Rules are data: edit zones.json, not this file.
 """
@@ -71,8 +73,83 @@ def load_config(path: str | None) -> dict:
     return cfg
 
 
-def override_active(cfg: dict) -> bool:
-    return os.environ.get(str(cfg.get("override_env", "GOVERNANCE_OVERRIDE"))) == "1"
+def _text(rule) -> str | None:
+    return None if isinstance(rule, str) and rule else "must be a non-empty string"
+
+
+def _zone(rule) -> str | None:
+    if not isinstance(rule, dict):
+        return "must be an object with a 'path'"
+    if not isinstance(rule.get("path"), str) or not rule["path"]:
+        return "'path' must be a non-empty string"
+    if not isinstance(rule.get("reason", ""), str):
+        return "'reason' must be a string"
+    return None
+
+
+def _pattern(rule) -> str | None:
+    if not isinstance(rule, str) or not rule:
+        return "must be a non-empty string"
+    try:
+        re.compile(rule)
+    except Exception as exc:        # not a pattern, or one too big to build
+        return f"not a usable pattern ({type(exc).__name__})"
+    return None
+
+
+def _drift(rule) -> str | None:
+    if not isinstance(rule, str) or not rule:
+        return "must be a non-empty string"
+    if os.path.isabs(rule) or rule.startswith(("/", "\\")):
+        return "must be a pattern relative to --root"
+    return None
+
+
+def _env_name(name) -> str | None:
+    if not isinstance(name, str) or not name:
+        return "must be a non-empty string"
+    try:
+        os.environ.get(name)
+    except Exception as exc:        # a name the environment cannot hold
+        return f"not a usable variable name ({type(exc).__name__})"
+    return None
+
+
+# Every list of rules in the config, with the test each of its rules has to pass.
+RULE_LISTS = {
+    "no_touch": _zone, "secret_globs": _text, "secret_cmd_patterns": _pattern, "drift_files": _drift,
+    "write_tools": _text, "read_tools": _text, "shell_tools": _text,
+}
+
+
+def read_rules(cfg: dict) -> tuple[dict, list[str]]:
+    """Check the type of every rule and setting before any of them is used. Returns (rules, errors):
+    `rules` holds only what passed, `errors` names each damaged part. Every rule of every list is
+    examined, so one damaged rule neither hides another nor is ever read as a rule that matches nothing."""
+    rules: dict = {}
+    errors: list[str] = []
+    for key, test in RULE_LISTS.items():
+        rules[key] = []
+        found = cfg.get(key)
+        if not isinstance(found, list):
+            errors.append(f"{key} is not a list")
+            continue
+        for number, rule in enumerate(found, 1):
+            problem = test(rule)
+            if problem:
+                errors.append(f"{key} rule {number}: {problem}")
+            else:
+                rules[key].append(rule)
+    name = cfg.get("override_env", "GOVERNANCE_OVERRIDE")
+    problem = _env_name(name)
+    if problem:
+        errors.append(f"override_env: {problem}")
+    rules["override_env"] = None if problem else name
+    return rules, errors
+
+
+def override_active(rules: dict) -> bool:
+    return rules["override_env"] is not None and os.environ.get(rules["override_env"]) == "1"
 
 
 def norm(path: str, root: Path) -> str:
@@ -86,84 +163,68 @@ def norm(path: str, root: Path) -> str:
     return str(p).replace(os.sep, "/")
 
 
-def match_zone(rel: str, zones: list) -> dict | None:
+def check_no_touch(path: str, zone: dict, root: Path) -> str | None:
+    rel = norm(path, root)
     base = rel.rsplit("/", 1)[-1]
-    for zone in zones:
-        pattern = zone.get("path")
-        if not isinstance(pattern, str) or not pattern:
-            raise ValueError("a no-touch rule has no 'path'")
-        if fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(base, pattern) \
-                or fnmatch.fnmatch(rel, pattern.rstrip("/") + "/*"):
-            return zone
-    return None
-
-
-def check_no_touch(path: str, cfg: dict, root: Path) -> str | None:
-    zone = match_zone(norm(path, root), cfg["no_touch"])
-    if zone:
-        reason = zone.get("reason", "protected")
-        return (f"BLOCKED no-touch zone: '{zone['path']}' ({reason}). "
+    pattern = zone["path"]
+    if fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(base, pattern) \
+            or fnmatch.fnmatch(rel, pattern.rstrip("/") + "/*"):
+        return (f"BLOCKED no-touch zone: '{pattern}' ({zone.get('reason', 'protected')}). "
                 f"Do not modify it directly — request a review/change through "
                 f"the owner instead of retrying.")
     return None
 
 
-def check_secret_read(path: str, cfg: dict, root: Path) -> str | None:
+def check_secret_read(path: str, pattern: str, root: Path) -> str | None:
     rel = norm(path, root)
     base = rel.rsplit("/", 1)[-1].lower()
-    for pattern in cfg["secret_globs"]:
-        if fnmatch.fnmatch(rel.lower(), str(pattern).lower()) or \
-                fnmatch.fnmatch(base, str(pattern).lower()):
-            return (f"BLOCKED secret read: '{rel}' matches '{pattern}'. "
-                    f"Secrets must not enter the conversation/log. If you need "
-                    f"a config key's NAME, grep for the key name instead of "
-                    f"reading the file.")
+    if fnmatch.fnmatch(rel.lower(), pattern.lower()) or fnmatch.fnmatch(base, pattern.lower()):
+        return (f"BLOCKED secret read: '{rel}' matches '{pattern}'. "
+                f"Secrets must not enter the conversation/log. If you need "
+                f"a config key's NAME, grep for the key name instead of "
+                f"reading the file.")
     return None
 
 
-def check_secret_cmd(cmd: str, cfg: dict) -> str | None:
-    for pattern in cfg["secret_cmd_patterns"]:
-        if re.search(pattern, cmd):
-            return (f"BLOCKED secret-exposing command (matches /{pattern}/). "
-                    f"Command output would put secret values into the log.")
+def check_secret_cmd(cmd: str, pattern: str) -> str | None:
+    if re.search(pattern, cmd):
+        return (f"BLOCKED secret-exposing command (matches /{pattern}/). "
+                f"Command output would put secret values into the log.")
     return None
 
 
-def rule_list(cfg: dict, key: str, errors: list[str]) -> list:
-    """The rules under `key`. Anything but a list (false and null too) is reported, never read as "no rules"."""
-    found = cfg.get(key)
-    if isinstance(found, list):
-        return found
-    errors.append(f"{key} is not a list")
-    return []
-
-
-def judge(cfg: dict, key: str, check, errors: list[str]) -> str | None:
-    """Try every rule under `key` on its own and return the first reason to block. A damaged rule is added
-    to `errors` and skipped, so it can never cancel a block that another rule calls for."""
-    for number, rule in enumerate(rule_list(cfg, key, errors), 1):
+def judge(rules: dict, key: str, check, errors: list[str]) -> str | None:
+    """Try every rule under `key`, each on its own, and return the first reason to block. A rule that
+    fails while it is applied is added to `errors`; it never cancels a block another rule calls for,
+    and the rules after a match are still tried, so a failure among them is reported too."""
+    verdict = None
+    for rule in rules[key]:
         try:
-            reason = check({key: [rule]})
+            reason = check(rule)
         except Exception as exc:
-            errors.append(f"{key} rule {number}: {type(exc).__name__}")
+            errors.append(f"{key}: a rule failed on this input ({type(exc).__name__})")
             continue
-        if reason:
-            return reason
-    return None
+        verdict = verdict or reason
+    return verdict
 
 
 def file_digest(path: Path) -> str:
     return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def drift_snapshot(cfg: dict, root: Path, lock_path: str) -> int:
-    files = cfg.get("drift_files") or []
+def drift_snapshot(rules: dict, root: Path, lock_path: str) -> int:
+    files = rules["drift_files"]
     if not files:
         print("ERROR: config has no drift_files to snapshot", file=sys.stderr)
         return 2
     lock: dict = {}
     for pattern in files:
-        for p in sorted(root.glob(pattern)):
+        try:
+            matched = sorted(root.glob(pattern))
+        except Exception as exc:        # pathlib refuses some patterns outright
+            print(f"ERROR: drift_files pattern {pattern[:100]!r} cannot be used ({type(exc).__name__})", file=sys.stderr)
+            return 2
+        for p in matched:
             if p.is_file():
                 lock[norm(str(p), root)] = file_digest(p)
     if not lock:
@@ -176,16 +237,21 @@ def drift_snapshot(cfg: dict, root: Path, lock_path: str) -> int:
     return 0
 
 
-def drift_check(cfg: dict, root: Path, lock_path: str) -> int:
+def drift_check(root: Path, lock_path: str) -> int:
     try:
         lock = json.loads(Path(lock_path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        print(f"ERROR: cannot read lock {lock_path}: {exc}", file=sys.stderr)
+    except (OSError, ValueError, RecursionError) as exc:
+        print(f"ERROR: cannot read lock {lock_path}: {str(exc)[:200]}", file=sys.stderr)
+        return 2
+    if not isinstance(lock, dict) or not lock or \
+            any(not isinstance(digest, str) or not digest.startswith("sha256:") for digest in lock.values()):
+        print(f"ERROR: {lock_path} is not a lock written by drift-snapshot "
+              f"(a non-empty object of path -> sha256 digest)", file=sys.stderr)
         return 2
     drifted: list[str] = []
     for rel, digest in sorted(lock.items()):
         p = root / rel
-        if not p.exists():
+        if not p.is_file():
             drifted.append(f"{rel} (deleted)")
         elif file_digest(p) != digest:
             drifted.append(f"{rel} (modified)")
@@ -199,38 +265,51 @@ def drift_check(cfg: dict, root: Path, lock_path: str) -> int:
     return 0
 
 
-def hook_decision(data: dict, cfg: dict, root: Path) -> tuple[list[str], list[str]]:
-    """Return (reasons to block, errors). Every rule is judged on its own, so a damaged rule or setting
-    is reported and skipped and can never cancel a block that another rule calls for."""
+def hook_decision(data, rules: dict, errors: list[str], root: Path) -> list[str]:
+    """Reasons to block one tool call. A part of the call that has the wrong type is added to `errors`
+    and treated as absent; it cannot cancel a block that the rest of the call earns."""
+    if override_active(rules):
+        return []
+    if not isinstance(data, dict):
+        errors.append("tool-call input: not a JSON object")
+        return []
+
+    def field(holder: dict, key: str) -> str:
+        value = holder.get(key)
+        if value is None or isinstance(value, str):
+            return value or ""
+        errors.append(f"tool-call input: {key} is not a string")
+        return ""
+
+    tool = field(data, "tool_name")
+    ti = data.get("tool_input")
+    if ti is None:
+        ti = {}
+    if not isinstance(ti, dict):
+        errors.append("tool-call input: tool_input is not an object")
+        ti = {}
+    target = field(ti, "file_path") or field(ti, "notebook_path")
+    writes, reads, shells = (tool in rules[k] for k in ("write_tools", "read_tools", "shell_tools"))
     blocks: list[str | None] = []
-    errors: list[str] = []
-
-    try:
-        if override_active(cfg):
-            return [], []
-    except Exception as exc:
-        errors.append(f"override_env: {type(exc).__name__}")
-    tool = data.get("tool_name", "")
-    ti = data.get("tool_input") or {}
-    target = ti.get("file_path") or ti.get("notebook_path") or ""
-    writes, reads, shells = (tool in rule_list(cfg, k, errors) for k in ("write_tools", "read_tools", "shell_tools"))
     if writes and target:
-        blocks.append(judge(cfg, "no_touch", lambda one: check_no_touch(target, one, root), errors))
+        blocks.append(judge(rules, "no_touch", lambda zone: check_no_touch(target, zone, root), errors))
     if (writes or reads) and target:
-        blocks.append(judge(cfg, "secret_globs", lambda one: check_secret_read(target, one, root), errors))
+        blocks.append(judge(rules, "secret_globs", lambda glob: check_secret_read(target, glob, root), errors))
     if shells:
-        command = str(ti.get("command", ""))
-        blocks.append(judge(cfg, "secret_cmd_patterns", lambda one: check_secret_cmd(command, one), errors))
-    return [b for b in blocks if b], errors
+        command = field(ti, "command")
+        blocks.append(judge(rules, "secret_cmd_patterns", lambda pat: check_secret_cmd(command, pat), errors))
+    return [b for b in blocks if b]
 
 
-def run_hook(cfg: dict, root: Path) -> int:
+def run_hook(rules: dict, errors: list[str], root: Path) -> int:
     """Pre-tool-use adapter: tool-call JSON on stdin -> 0 (allow) or 2 (block). Fail-open by design (see
     SKILL.md): when the hook itself fails and no rule called for a block, the operation is allowed, loudly."""
+    errors = list(errors)
     try:
-        blocks, errors = hook_decision(json.load(sys.stdin), cfg, root)
+        blocks = hook_decision(json.load(sys.stdin), rules, errors, root)
     except Exception as exc:
-        blocks, errors = [], [f"tool-call input: {type(exc).__name__}"]
+        blocks = []
+        errors.append(f"tool-call input: {type(exc).__name__}")
     if errors:
         print(f"governance hook: skipped a damaged part ({'; '.join(errors)}); fix the hook input or its config",
               file=sys.stderr)
@@ -250,32 +329,35 @@ def main() -> int:
     ap.add_argument("--lock", default="governance.lock.json", help="drift lock file")
     args = ap.parse_args()
 
-    cfg = load_config(args.config)
+    rules, errors = read_rules(load_config(args.config))
     root = Path(args.root)
     if args.command == "hook":
-        return run_hook(cfg, root)
-    if args.command == "drift-snapshot":
-        return drift_snapshot(cfg, root, args.lock)
-    if args.command == "drift-check":
-        return drift_check(cfg, root, args.lock)
+        return run_hook(rules, errors, root)
+
+    # Unlike `hook`, a direct command never answers on rules it could not read: exit 2, and it says which.
+    damaged = f"ERROR: damaged rules in the config: {'; '.join(errors)}"
+    if args.command in ("drift-snapshot", "drift-check"):
+        if errors:
+            print(damaged, file=sys.stderr)
+            return 2
+        return drift_snapshot(rules, root, args.lock) if args.command == "drift-snapshot" else drift_check(root, args.lock)
 
     if not args.target:
         print("ERROR: this command needs a target argument", file=sys.stderr)
         return 2
-    if override_active(cfg):
+    if override_active(rules) and not errors:
         print("override active: allowed")
         return 0
-    errors: list[str] = []
     if args.command == "no-touch":
-        msg = judge(cfg, "no_touch", lambda one: check_no_touch(args.target, one, root), errors)
+        msg = judge(rules, "no_touch", lambda zone: check_no_touch(args.target, zone, root), errors)
     elif args.command == "secret-read":
-        msg = judge(cfg, "secret_globs", lambda one: check_secret_read(args.target, one, root), errors)
+        msg = judge(rules, "secret_globs", lambda glob: check_secret_read(args.target, glob, root), errors)
     else:
-        msg = judge(cfg, "secret_cmd_patterns", lambda one: check_secret_cmd(args.target, one), errors)
+        msg = judge(rules, "secret_cmd_patterns", lambda pat: check_secret_cmd(args.target, pat), errors)
     if msg:
         print(msg, file=sys.stderr)
-    if errors:      # unlike `hook`, a direct command does not say "allowed" on rules it could not read
-        print(f"ERROR: damaged rules in the config: {'; '.join(errors)}", file=sys.stderr)
+    if errors:
+        print(damaged, file=sys.stderr)
     if msg or errors:
         return 2
     print("allowed")
@@ -285,8 +367,9 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # For the direct commands a damaged config ends like an unreadable one (exit 2, loud).
+    except Exception as exc:
+        # A guard that dies with a traceback exits 1, which a harness reads as "not blocked". Whatever goes
+        # wrong in a direct command ends like an unreadable config: exit 2, loud.
         # `hook` never gets here: load_config exits 2 by itself, run_hook turns later errors into exit 0.
         print(f"ERROR: bad config or input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
         sys.exit(2)

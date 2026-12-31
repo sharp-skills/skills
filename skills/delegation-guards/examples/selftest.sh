@@ -72,5 +72,12 @@ python3 "$X" "$TMP/torn.jsonl" --out "$TMP/spawns.json" >/dev/null 2>&1; code=$?
 [ $code -eq 2 ] && echo "PASS  torn trace line -> exit 2" || { echo "FAIL  torn trace (got $code, want 2)"; fail=1; }
 [ ! -e "$TMP/spawns.json" ] && echo "PASS  no tree written from a damaged trace" || { echo "FAIL  tree written from a damaged trace"; fail=1; }
 
+# a budget that is not a whole number is bad input (2): compared with infinity or nan, any tree passes
+for value in 1e999 NaN '"3"' true -1 2.5 null; do
+  printf '{"max_depth": %s, "max_fanout": 5, "max_total": 20}' "$value" > "$TMP/policy.json"
+  python3 "$C" --tree tree.bad.json --policy "$TMP/policy.json" >/dev/null 2>&1; code=$?
+  [ $code -eq 2 ] && echo "PASS  max_depth $value -> exit 2" || { echo "FAIL  max_depth $value (got $code, want 2)"; fail=1; }
+done
+
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

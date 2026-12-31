@@ -5,14 +5,33 @@ Each skill's examples/selftest.sh is run once in a temporary copy. A recorder lo
 Python process the self-test starts notes each call of a script under the skill's scripts/ folder:
 arguments, working directory, environment, standard input, the skill's files at that moment and
 every file named on the command line or in a variable the self-test set, including temporary ones
-outside the skill. A call that Python was told to isolate (-I, -E, -S) cannot be recorded; it is
-reported as a gap, never passed over. Each call is then replayed in its own sandbox. First unchanged: the exit code must match the recorded one
-(otherwise the replay is not a faithful copy), and the files the script opens for reading are
-noted. Those files and standard input are its inputs; they are then damaged one at a time.
+outside the skill. Each call is then replayed in its own sandbox. First unchanged: the exit code must
+match the recorded one (otherwise the replay is not a faithful copy), and the files the script opens
+for reading are noted. Those files and standard input are its inputs; they are then damaged one at a
+time.
+
+What cannot be repeated faithfully is reported as a gap (exit 2), never passed over:
+  - a call that Python was told to isolate (-I, -E, -S): the recorder is not loaded;
+  - Python started in a self-test other than as `python3` or `python` found on PATH (a path to an
+    interpreter, another name, a changed PATH, `command -p`, `env -i`), or a script whose first line
+    is not `#!/usr/bin/env python3`: such a call goes round the recorder. This is found by reading the
+    skill's shell files and first lines, not by watching the call;
+  - a file outside the skill that a script read while the self-test ran, and that no argument or
+    variable names by a path: the replay has no copy of it;
+  - standard input that a script repositions: whether it was also read cannot be told, because the
+    test for that is a pipe, and a pipe cannot be repositioned.
+Limitation, stated and not worked around: the second point is found by reading files, not by watching
+processes. An interpreter whose path is worked out while the self-test runs (from sys.executable,
+say), one started under a name without "python" in it, or one started by a program that is not a
+shell file of the skill, is not noticed. If such a call reads a fixture that no other call reads, the
+fixture rule above still turns the run red; if it reads only temporary files, nothing does.
+CONTRIBUTING.md tells self-tests to start scripts as `python3 <script>` and nothing else.
 
 Green means covered. Every file under skills/*/scripts/ must have at least one replayed call with
-an input to damage, or be listed with a reason in scripts/ci/fuzz-exceptions.txt. A skill with
-scripts and no self-test, a script the self-test never runs, a replay that does not match: all red.
+an input to damage, and every fixture under examples/ (any file but .py, .sh and .md) must be read
+by at least one replayed call, or be listed with a reason in scripts/ci/fuzz-exceptions.txt. A skill
+with scripts and no self-test, a script the self-test never runs, a fixture no replayed call reads,
+a replay that does not match: all red.
 
 Failures of a damaged run:
   - a Python traceback (Python exits 1 on it, and 1 also means "violation found");
@@ -88,11 +107,16 @@ def _fuzz_opened():
         if event != "open" or not isinstance(args[0], (str, bytes)):
             return
         mode, flags = args[1], args[2] or 0
-        if (mode is None and flags & 3 != os.O_WRONLY) or (mode and ("r" in mode or "+" in mode)):
-            try:
-                os.write(fd, (os.path.realpath(os.fsdecode(args[0])) + "\n").encode("utf-8", "surrogateescape"))
-            except Exception:
-                pass
+        if (mode and mode[0] in "wx") or (mode is None and flags & (os.O_TRUNC | os.O_EXCL)):
+            kind = "w"          # made or emptied by the script: whatever it reads back is its own output
+        elif (mode is None and flags & 3 != os.O_WRONLY) or (mode and ("r" in mode or "+" in mode)):
+            kind = "r"
+        else:
+            kind = "w"
+        try:
+            os.write(fd, (kind + "\t" + os.path.realpath(os.fsdecode(args[0])) + "\n").encode("utf-8", "surrogateescape"))
+        except Exception:
+            pass
     sys.addaudithook(hook)
 
 
@@ -130,7 +154,7 @@ def _fuzz_record():
     with open(os.path.join(box, "stdin"), "wb") as fh:
         fh.write(data)
     shutil.copytree(skill, os.path.join(box, "skill"), symlinks=True)
-    refs = []
+    refs, copied = [], []
     for i, tok in enumerate(argv):
         if i == 0:
             continue
@@ -152,6 +176,7 @@ def _fuzz_record():
                 else:
                     shutil.copy2(path, os.path.join(dest, name))
                 refs.append({"i": i, "prefix": prefix, "ext": "%d/%s" % (i, name)})
+                copied.append(path)
             elif os.path.isabs(val) and not os.path.exists(path) and os.path.isdir(os.path.dirname(path)):
                 refs.append({"i": i, "prefix": prefix, "new": name})
             else:
@@ -162,17 +187,36 @@ def _fuzz_record():
         base = json.load(fh)
     envs = {}
     for n, (k, v) in enumerate(sorted(env.items())):
-        if base.get(k) == v or k in ("PWD", "OLDPWD", "_") or not os.path.isabs(v) or "\0" in v:
+        # a value with a path separator in it is taken for a path, absolute or relative to this folder
+        if base.get(k) == v or k in ("PWD", "OLDPWD", "_") or os.sep not in v or "\0" in v or len(v) > 1000:
             continue
         path = os.path.realpath(v)
         if os.path.isfile(path) and not inside(path):
             os.makedirs(os.path.join(box, "ext", "env%d" % n))
             shutil.copy2(path, os.path.join(box, "ext", "env%d" % n, os.path.basename(path)))
             envs[k] = "env%d/%s" % (n, os.path.basename(path))
+            copied.append(path)
+    log = os.path.join(box, "opened.log")
     with open(os.path.join(box, "stdin"), "rb") as fh:
-        rc = subprocess.run([sys.executable] + sys.orig_argv[1:], stdin=fh, env=env).returncode
+        rc = subprocess.run([sys.executable] + sys.orig_argv[1:], stdin=fh, env=dict(env, FUZZ_OPENED=log)).returncode
+    # Files outside the skill that the call read and that the replay will not have: no copy was made of
+    # them, because no argument or variable named them. Python's own files do not count, nor does a file
+    # the call wrote before reading it.
+    import sysconfig
+    own = {os.path.realpath(p) for p in [sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix,
+                                         os.path.dirname(os.path.abspath(__file__))] + list(sysconfig.get_paths().values())}
+    first, stray = {}, []
+    if os.path.exists(log):
+        with open(log, encoding="utf-8", errors="surrogateescape") as fh:
+            for line in fh:
+                kind, _, path = line.rstrip("\n").partition("\t")
+                first.setdefault(path, kind)
+    for path, kind in sorted(first.items()):
+        if kind == "r" and os.path.isfile(path) and not inside(path) \
+                and not any(path == p or path.startswith(p + os.sep) for p in own | set(copied)):
+            stray.append(path)
     meta = {"cwd": os.path.realpath(os.getcwd()), "pre": sys.orig_argv[1:len(sys.orig_argv) - len(argv)],
-            "argv": argv, "refs": refs, "rc": rc, "env": env, "envs": envs}
+            "argv": argv, "refs": refs, "rc": rc, "env": env, "envs": envs, "stray": stray}
     with open(os.path.join(box, "meta.tmp"), "w", encoding="utf-8") as fh:
         json.dump(meta, fh)
     os.replace(os.path.join(box, "meta.tmp"), os.path.join(box, "meta.json"))
@@ -217,7 +261,7 @@ def files_under(path):
 
 
 def record(skill, work, shell):
-    """Run the self-test on a copy of the skill; return (exit code, calls, isolated calls)."""
+    """Run the self-test on a copy of the skill; return (exit code, calls, what could not be recorded)."""
     copy = Path(os.path.realpath(work / "copies" / skill.name))
     shutil.copytree(skill, copy, symlinks=True)
     rec = work / "calls" / skill.name
@@ -232,12 +276,15 @@ def record(skill, work, shell):
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300).returncode
     except subprocess.TimeoutExpired:
         code = 124
-    calls, seen = [], set()
+    calls, seen, unseen = [], set(), set()
     for box in sorted(p for p in rec.iterdir() if p.is_dir()):
         if not (box / "meta.json").exists():
             continue
         meta = json.loads((box / "meta.json").read_text(encoding="utf-8"))
         script = Path(os.path.realpath(os.path.join(meta["cwd"], meta["argv"][0])))
+        for path in meta["stray"]:
+            unseen.add("%s read %s, a file outside the skill that no argument or variable names by a path: name it "
+                       "that way, or keep it inside the skill" % (script.relative_to(copy).as_posix(), Path(path).name))
         cwd = os.path.relpath(meta["cwd"], copy)
         stdin = (box / "stdin").read_bytes()
         delta = {k: v.replace(str(copy), "{SKILL}") for k, v in meta["env"].items()
@@ -253,7 +300,39 @@ def record(skill, work, shell):
                       "cwd": cwd, "pre": meta["pre"], "argv": meta["argv"], "refs": meta["refs"], "rc": meta["rc"],
                       "env": delta, "envs": meta["envs"], "unset": unset, "inputs": [], "stdin": stdin})
     isolated = rec / "isolated"
-    return code, calls, sorted(set(isolated.read_text(encoding="utf-8").splitlines())) if isolated.exists() else []
+    unseen |= {"a call with -I, -E or -S cannot be repeated; run the script without it: " + line[:120]
+               for line in (isolated.read_text(encoding="utf-8").splitlines() if isolated.exists() else [])}
+    return code, calls, sorted(unseen | round_the_recorder(skill))
+
+
+# How a self-test may start Python: these words, found on PATH, where the recorder stands in for them.
+PYTHON_NAMES = ("python3", "python")
+SHEBANGS = ("#!/usr/bin/env python3", "#!/usr/bin/env python")
+
+
+def round_the_recorder(skill):
+    """Ways of starting Python that go round the recorder, found by reading the skill's shell files and the
+    first line of each script. A plain list of what is allowed, not a shell parser: it can be wrong about a
+    word in a comment, and then says so loudly; what it cannot find is named in the docstring above."""
+    found = set()
+    for path in sorted(p for p in files_under(skill) if p.suffix == ".sh"):
+        rel = path.relative_to(skill).as_posix()
+        for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for word in re.findall(r"[A-Za-z0-9_./-]*python[A-Za-z0-9_./-]*", line):
+                if word.lstrip("-") not in PYTHON_NAMES:        # ${PYTHON:-python3} reads as -python3
+                    found.add("%s line %d starts Python as `%s`, which goes round the recorder; start it as python3"
+                              % (rel, n, word[:60]))
+            for what, pattern in (("sets PATH", r"(^|[\s;&|(])PATH="), ("uses `command -p`", r"\bcommand\s+-p\b"),
+                                  ("uses `env -i`", r"\benv\s+(-\S+\s+)*-i\b")):
+                if re.search(pattern, line):
+                    found.add("%s line %d %s, so `python3` may no longer be the recorder; leave PATH as it is" % (rel, n, what))
+    for path in files_under(skill / "scripts"):
+        with open(path, "rb") as fh:
+            head = fh.readline(200).decode("utf-8", "replace").rstrip()
+        if head.startswith("#!") and head not in SHEBANGS:
+            found.add("scripts/%s begins with `%s`: run by itself it goes round the recorder; use `%s`"
+                      % (path.relative_to(skill / "scripts").as_posix(), head[:60], SHEBANGS[0]))
+    return found
 
 
 def replay(call, limit, hook, damaged=None, pipe=False):
@@ -308,7 +387,9 @@ def replay(call, limit, hook, damaged=None, pipe=False):
         inputs = set()
         if not damaged and (tmp / "opened.log").exists():
             for line in (tmp / "opened.log").read_text(encoding="utf-8", errors="surrogateescape").splitlines():
-                path = Path(line)
+                if not line.startswith("r\t"):
+                    continue
+                path = Path(line[2:])
                 for base, top in (("skill", skill), ("ext", tmp / "ext")):
                     if top in path.parents and path.is_file() and path.suffix not in (".py", ".sh", ".pyc") \
                             and skill / "scripts" not in path.parents:
@@ -450,9 +531,11 @@ def rule_for(call, target, rules):
 def baseline(job):
     call, limit, hook = job
     code, _, call["inputs"] = replay(call, limit, hook)
-    # The position of standard input also moves when a script only seeks in it: ask a pipe.
-    if ("stdin", "") in call["inputs"] and not replay(call, limit, hook, pipe=True)[2]:
-        call["inputs"].remove(("stdin", ""))
+    # The position of standard input moves when a script reads it and also when it only seeks in it. A pipe
+    # tells the two apart for a script that reads from start to end. For one that seeks it cannot: the seek
+    # fails on a pipe, and nothing after it is reached. Then standard input stays an input to damage, and
+    # the call is reported, because "was not read" is not known.
+    call["unsure"] = ("stdin", "") in call["inputs"] and not replay(call, limit, hook, pipe=True)[2]
     return call, code
 
 
@@ -506,7 +589,7 @@ def main():
     skills = [d for d in sorted(root.glob("skills/*")) if d.is_dir() and (not a.only or d.name in a.only)]
     programs = {s.name: [f.relative_to(s).as_posix() for f in files_under(s / "scripts")] for s in skills}
     listed = {r["path"] for r in rules if r["kind"] == "not-fuzzed"}
-    failures, runs, covered, total = {}, 0, set(), 0
+    failures, runs, covered, unsure, total, fixtures = {}, 0, set(), set(), 0, set()
     with tempfile.TemporaryDirectory(prefix="fuzz-src-") as tmp:
         work = Path(os.path.realpath(tmp))
         (work / "hook").mkdir()
@@ -522,7 +605,15 @@ def main():
             calls = [c for code, cs, _ in recorded.values() if code == 0 for c in cs]
             good = []
             for call, code in pool.map(baseline, [(c, a.timeout, str(work / "hook")) for c in calls]):
-                if code == call["rc"] and call["inputs"]:
+                if code == call["rc"]:
+                    fixtures |= {"skills/%s/%s" % (call["skill"], rel) for base, rel in call["inputs"] if base == "skill"}
+                if code == call["rc"] and call["unsure"]:
+                    good.append(call)       # still damaged, standard input included: nothing that may be read is left out
+                    unsure.add("skills/%s/%s" % (call["skill"], call["script"]))
+                    gaps.append("NOT COVERED  skills/%s/%s %s: it repositions its standard input, so whether it reads "
+                                "it cannot be told (a pipe cannot be repositioned); read standard input from start to "
+                                "end, or give the script a file" % (call["skill"], call["script"], " ".join(call["argv"][1:])[:80]))
+                elif code == call["rc"] and call["inputs"]:
                     good.append(call)
                     covered.add("skills/%s/%s" % (call["skill"], call["script"]))
                 elif code != call["rc"]:
@@ -536,9 +627,8 @@ def main():
                 if res:
                     failures.setdefault(res[:3], []).append(res[3])
     for skill in skills:
-        code, cs, isolated = recorded.get(skill.name, (None, [], []))
-        gaps += ["NOT RECORDED  skills/%s: a call with -I, -E or -S cannot be repeated; run the script without it: %s"
-                 % (skill.name, line[:120]) for line in isolated]
+        code, cs, unseen = recorded.get(skill.name, (None, [], []))
+        gaps += ["NOT RECORDED  skills/%s: %s" % (skill.name, line) for line in unseen]
         for rel in programs[skill.name]:
             path = "skills/%s/%s" % (skill.name, rel)
             total += 1
@@ -546,7 +636,7 @@ def main():
                 if path in covered:
                     gaps.append("STALE EXCEPTION  %s is tested now; delete its not-fuzzed line in %s" % (path, EXCEPTIONS))
                 continue
-            if path in covered:
+            if path in covered or path in unsure:       # an unsure call has its own line above
                 continue
             why = "the skill has no examples/selftest.sh" if code is None else \
                 "its self-test failed (exit %d)" % code if code else \
@@ -557,6 +647,18 @@ def main():
             gaps.append("NOT COVERED  %s: %s" % (path, why))
         if code and not programs[skill.name]:
             gaps.append("NOT COVERED  skills/%s: its self-test failed (exit %d)" % (skill.name, code))
+        # A fixture that no repeated call reads was never damaged. Either nothing uses it, or the call that
+        # does went round the recorder: this is the one trace such a call leaves.
+        for file in files_under(skill / "examples") if code == 0 and programs[skill.name] else []:
+            path = file.relative_to(root).as_posix()
+            if file.suffix in (".py", ".sh", ".md"):
+                continue
+            if path in listed and path in fixtures:
+                gaps.append("STALE EXCEPTION  %s is read by a repeated call now; delete its not-fuzzed line in %s" % (path, EXCEPTIONS))
+            elif path not in listed and path not in fixtures:
+                gaps.append("NOT COVERED  %s: no repeated call reads this fixture. If the self-test gives it to a script, "
+                            "that call was not recorded (start scripts as python3, see CONTRIBUTING.md); if nothing "
+                            "reads it, delete it or list it in %s" % (path, EXCEPTIONS))
     for rule in rules:
         print("EXCEPTION  %s -- %s" % (rule["text"], rule["reason"]))
     for (skill, script, why), where in sorted(failures.items()):

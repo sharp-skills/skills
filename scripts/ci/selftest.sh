@@ -65,6 +65,14 @@ script() { # script <repository> <skill> <file name> <python source reading sys.
   printf '%s\n' "$4" >"$1/skills/$2/scripts/$3"
 }
 
+# First lines of a script that reads its first argument as JSON and refuses damage properly (exit 2), so
+# that whatever the check finds comes from the lines added after them.
+SOUND='import json, os, sys
+try:
+    json.load(open(sys.argv[1], "rb"))
+except (ValueError, RecursionError):
+    sys.exit(2)'
+
 fuzz() { # fuzz <repository> [options]
   repo=$1; shift
   python3 "$HERE/fuzz_skills.py" --root "$repo" --rounds 30 "$@"
@@ -137,12 +145,57 @@ if [ "$MODE" != semgrep ]; then
   R=$T/seekonly; skill "$R" demo
   script "$R" demo seek.py 'import sys; sys.stdin.seek(0, 2); print("ok")'
   printf 'printf hello >f.txt\npython3 ../scripts/seek.py <f.txt\n' >>"$R/skills/demo/examples/selftest.sh"
-  want 2 "demo/scripts/seek.py: it reads no file and no standard input" "standard input that is only repositioned, never read" fuzz "$R"
+  want 2 "demo/scripts/seek.py : it repositions its standard input, so whether it reads it cannot be told" "standard input that is only repositioned gives no coverage" fuzz "$R"
+
+  # a script that repositions standard input and then reads it: the input is still damaged, not dropped
+  R=$T/seekread; skill "$R" demo
+  script "$R" demo seekread.py "$SOUND
+sys.stdin.seek(0)
+json.load(sys.stdin)"
+  printf 'printf "{}" >"$F"\npython3 ../scripts/seekread.py good.json <"$F"; code=$?\nrm -f "$F"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
+  want 1 "demo/seekread.py: .* in stdin" "standard input that is repositioned and then read is damaged too" fuzz "$R"
+  R=$T/seeksafe; skill "$R" demo
+  script "$R" demo seeksafe.py "$SOUND
+sys.stdin.seek(0)
+try:
+    json.load(sys.stdin)
+except (ValueError, RecursionError):
+    sys.exit(2)"
+  printf 'printf "{}" >"$F"\npython3 ../scripts/seeksafe.py good.json <"$F"; code=$?\nrm -f "$F"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
+  want 2 "demo/scripts/seeksafe.py good.json: it repositions its standard input" "... and the call is reported even when another input covers the script" fuzz "$R"
 
   R=$T/envfile; skill "$R" demo
   script "$R" demo crash.py 'import json, os; json.load(open(os.environ["CONF"], "rb"))'
   printf 'G=$(mktemp) || exit 2\nprintf "{}" >"$G"\nCONF=$G python3 ../scripts/crash.py; code=$?\nrm -f "$G"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
   want 1 "demo/crash.py: .* in temporary file" "a temporary file named only in a variable" fuzz "$R"
+
+  # --- inputs outside the skill that only a relative path or the working folder leads to ---
+  R=$T/relative; skill "$R" demo
+  script "$R" demo crash.py "$SOUND
+conf = os.environ.get('CONF', '')
+os.path.exists(conf) and json.load(open(conf, 'rb'))"
+  printf 'D=$(pwd); G=$(mktemp -d) || exit 2\nmkdir "$G/sub"; printf "{}" >"$G/config.json"\n(cd "$G/sub" && CONF=../config.json python3 "$D/../scripts/crash.py" "$D/good.json"); code=$?\nrm -rf "$G"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
+  want 1 "demo/crash.py: .* in temporary file config.json" "a file outside the skill named by a relative path in a variable" fuzz "$R"
+
+  R=$T/unnamed; skill "$R" demo
+  script "$R" demo quiet.py "$SOUND
+try:
+    os.path.exists('conf.json') and json.load(open('conf.json', 'rb'))
+except (ValueError, RecursionError):
+    sys.exit(2)"
+  printf 'D=$(pwd); G=$(mktemp -d) || exit 2\nprintf "{}" >"$G/conf.json"\n(cd "$G" && python3 "$D/../scripts/quiet.py" "$D/good.json"); code=$?\nrm -rf "$G"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
+  want 2 "NOT RECORDED  skills/demo: scripts/quiet.py read conf.json, a file outside the skill" "a file outside the skill that nothing names is reported, not skipped" fuzz "$R"
+
+  R=$T/ownoutput; skill "$R" demo
+  script "$R" demo twice.py 'import json, sys
+try:
+    doc = json.load(open(sys.argv[1], "rb"))
+except (ValueError, RecursionError):
+    sys.exit(2)
+json.dump(doc, open(sys.argv[2], "w"))
+json.load(open(sys.argv[2]))'
+  printf 'G=$(mktemp -d) || exit 2\npython3 ../scripts/twice.py good.json "$G/out.json"; code=$?\nrm -rf "$G"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
+  want 0 "2 of 2 scripts covered" "a file the script wrote itself and read back is not taken for an input" fuzz "$R"
 
   R=$T/unset; skill "$R" demo
   script "$R" demo unset.py 'import json, os, sys; f = open(sys.argv[1], "rb").read(); "FUZZ_TEST_VAR" in os.environ or json.loads(f)'
@@ -152,6 +205,33 @@ if [ "$MODE" != semgrep ]; then
   R=$T/isolated; skill "$R" demo
   echo 'python3 -I ../scripts/reader.py good.json' >>"$R/skills/demo/examples/selftest.sh"
   want 2 "NOT RECORDED  skills/demo: .*-I ../scripts/reader.py good.json" "a call with python3 -I is reported, not passed over" fuzz "$R"
+
+  # --- Python started in a way that goes round the recorder: reported by reading the self-test ---
+  REAL=$(python3 -c 'import sys; print(sys.executable)')
+  R=$T/roundabout; skill "$R" demo
+  printf '{"bad": false}\n' >"$R/skills/demo/examples/other.json"
+  printf '%s -I ../scripts/reader.py other.json\n' "$REAL" >>"$R/skills/demo/examples/selftest.sh"
+  want 2 "NOT RECORDED  skills/demo: examples/selftest.sh line .* goes round the recorder" "an isolated call through a path to the interpreter" fuzz "$R"
+
+  # an interpreter path worked out while the self-test runs is not found by reading it; the fixture that
+  # only this call reads is what gives it away
+  R=$T/computed; skill "$R" demo
+  printf '{"bad": false}\n' >"$R/skills/demo/examples/other.json"
+  printf '"$(python3 -c "import sys; print(sys.executable)")" -I ../scripts/reader.py other.json\n' >>"$R/skills/demo/examples/selftest.sh"
+  want 2 "NOT COVERED  skills/demo/examples/other.json: no repeated call reads this fixture" "a fixture read only by a call that went round the recorder" fuzz "$R"
+  mkdir -p "$R/scripts/ci"
+  printf 'not-fuzzed skills/demo/examples/other.json -- made up for this test\n' >"$R/scripts/ci/fuzz-exceptions.txt"
+  want 0 "EXCEPTION  not-fuzzed skills/demo/examples/other.json" "the same fixture, listed as an exception with a reason" fuzz "$R"
+  printf 'not-fuzzed skills/demo/examples/good.json -- made up for this test\n' >"$R/scripts/ci/fuzz-exceptions.txt"
+  want 2 "STALE EXCEPTION  skills/demo/examples/good.json is read by a repeated call now" "an exception for a fixture that is read" fuzz "$R"
+
+  R=$T/path; skill "$R" demo
+  printf 'PATH=%s:$PATH python3 ../scripts/reader.py good.json\n' "$(dirname "$REAL")" >>"$R/skills/demo/examples/selftest.sh"
+  want 2 "NOT RECORDED  skills/demo: examples/selftest.sh line .* sets PATH" "a self-test that changes PATH" fuzz "$R"
+
+  R=$T/shebang; skill "$R" demo
+  { printf '#!%s -I\n' "$REAL"; cat "$R/skills/demo/scripts/reader.py"; } >"$T/reader.py"; cp "$T/reader.py" "$R/skills/demo/scripts/reader.py"
+  want 2 "NOT RECORDED  skills/demo: scripts/reader.py begins with" "a script whose first line names an interpreter by path" fuzz "$R"
 
   # --- silent pass: judged by parsing the damaged input, not by words in the output ---
   R=$T/silent; skill "$R" demo

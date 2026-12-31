@@ -35,5 +35,33 @@ for n in 1e999 -1e999 NaN; do
   [ $code -eq 2 ] && echo "$out" | grep -q "not a finite number" && echo "PASS  token count $n -> exit 2" || { echo "FAIL  token count $n (got $code)"; fail=1; }
 done
 
+# ... and so is a count that is not a number at all, or is below zero: read as 0, it would hide the spend
+for n in '"900"' true -5 '[900]'; do
+  printf '{"agent":"analyst","input_tokens":%s,"output_tokens":1}\n' "$n" > "$TMP/odd.jsonl"
+  out=$(python3 "$C" "$TMP/odd.jsonl" --budgets budgets.json 2>&1); code=$?
+  [ $code -eq 2 ] && echo "$out" | grep -q "not a finite number" && echo "PASS  token count $n -> exit 2" || { echo "FAIL  token count $n (got $code)"; fail=1; }
+done
+printf '{"agent":"analyst","input_tokens":900,"output_tokens":1}\n{"agent":"analyst","kind":"note"}\n' > "$TMP/spend.jsonl"
+budget() { # budget <wanted exit> <label> <budgets JSON>
+  printf '%s' "$3" > "$TMP/budgets.json"
+  out=$(python3 "$C" "$TMP/spend.jsonl" --budgets "$TMP/budgets.json" 2>&1); code=$?
+  [ $code -eq "$1" ] && ! echo "$out" | grep -q Traceback && echo "PASS  $2 -> exit $1" || { echo "FAIL  $2 (want $1, got $code)"; fail=1; }
+}
+printf '{"agent":"analyst","input_tokens":1,"output_tokens":1}\n[{"agent":"analyst","input_tokens":900000}]\n' > "$TMP/odd.jsonl"
+python3 "$C" "$TMP/odd.jsonl" --budgets budgets.json >/dev/null 2>&1; code=$?
+[ $code -eq 2 ] && echo "PASS  a trace line that is not an object -> exit 2" || { echo "FAIL  trace line that is not an object (got $code)"; fail=1; }
+budget 1 "a real limit that is exceeded"            '{"run":{"max_total_tokens":1}}'
+budget 0 "a real limit that is kept, an event without counts" '{"run":{"max_total_tokens":901},"agents":{"analyst":{"max_input_tokens":900,"max_steps":2}}}'
+# a limit that is not a finite number limits nothing: bad input (2), never "within budget"
+budget 2 "a limit that is infinity"                 '{"run":{"max_total_tokens":1e999}}'
+budget 2 "a limit that is nan"                      '{"run":{"max_total_tokens":NaN}}'
+budget 2 "a limit that is text"                     '{"run":{"max_total_tokens":"1"}}'
+budget 2 "a limit that is true"                     '{"agents":{"analyst":{"max_input_tokens":true}}}'
+budget 2 "an agent limit that is infinity"          '{"agents":{"analyst":{"max_input_tokens":1e999}}}'
+budget 2 "a limit that is misspelt"                 '{"agents":{"analyst":{"max_input_token":1}}}'
+budget 2 "an agent budget that is not an object"    '{"agents":{"analyst":0},"require_coverage":true}'
+budget 2 "require_coverage that is text"            '{"require_coverage":"false"}'
+budget 2 "budgets that are a list"                  '[]'
+
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

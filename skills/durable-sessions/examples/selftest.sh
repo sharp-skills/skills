@@ -42,5 +42,14 @@ s=$(python3 "$C" --actions actions.bad.jsonl --strict --quiet 2>&1 | grep -o '[0
 python3 "$C" --actions no-such-file.jsonl >/dev/null 2>&1
 [ $? -eq 2 ] && echo "PASS  unreadable input -> exit 2 (fail loud)" || { echo "FAIL  arg error"; fail=1; }
 
+# a retry count that is not a whole number cannot be compared with the cap: a violation, never skipped
+T=$(mktemp -d) || exit 2
+trap 'rm -rf "$T"' EXIT
+for value in '"9"' 9.5 true; do
+  printf '{"session_id":"s","action_id":"r1","kind":"tool_call","status":"error","retryable":true,"max_attempts":3,"attempts":%s,"on_failure":"ask_user"}\n' "$value" > "$T/actions.jsonl"
+  out=$(python3 "$C" --actions "$T/actions.jsonl" 2>&1); code=$?
+  [ $code -eq 1 ] && echo "$out" | grep -q "attempts must be a whole number" && echo "PASS  attempts $value -> exit 1" || { echo "FAIL  attempts $value (got $code, want 1)"; fail=1; }
+done
+
 [ $fail -eq 0 ] && echo "ALL PASS" || echo "FAILURES"
 exit $fail

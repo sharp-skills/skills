@@ -66,6 +66,8 @@ def ema(old: float, observation: float, alpha: float) -> float:
 def cmd_record(args) -> int:
     if not (0 <= args.confidence <= 100):
         die("confidence must be 0..100")
+    if not (0 <= args.alpha <= 1):          # also refuses nan, which would be written into the store
+        die("alpha must be 0..1")
     path = Path(args.file)
     doc = load(path)
     agent = doc["agents"].setdefault(args.agent, {
@@ -74,7 +76,10 @@ def cmd_record(args) -> int:
         "learnings": [],
     })
     agent["session_count"] += 1
-    old = float(agent.get("ema_confidence", BOOTSTRAP_CONFIDENCE))
+    old = agent.get("ema_confidence", BOOTSTRAP_CONFIDENCE)
+    if not isinstance(old, (int, float)) or isinstance(old, bool) or not (0 <= old <= 100):
+        die(f"{args.agent}: stored ema_confidence is not a number 0..100: {str(old)[:40]!r}")
+    old = float(old)
     agent["ema_confidence"] = ema(old, args.confidence, args.alpha)
     if args.category or args.insight:
         if not (args.category and args.insight and args.outcome):
@@ -117,6 +122,8 @@ def cmd_show(args) -> int:
 
 def cmd_staleness(args) -> int:
     path = Path(args.file)
+    if not (0 <= args.max_age_days < float("inf")):     # nan compares false with everything: never stale
+        die("--max-age-days must be a finite number, zero or more")
     doc = load(path)
     last = doc.get("last_updated")
     if not last:

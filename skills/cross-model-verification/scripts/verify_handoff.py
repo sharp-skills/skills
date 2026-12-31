@@ -73,13 +73,31 @@ def deterministic_floor(handoff: dict, spec: dict) -> list[str]:
     return findings
 
 
-def object_span(text: str) -> tuple[int, int]:
-    """Where the JSON object in a model's answer starts and ends; (-1, -1) if there is none. Prose or a code
-    fence around it is fine. An object inside a list is not the answer that was asked for."""
-    a, b = text.find("{"), text.rfind("}")
-    if a == -1 or b < a or text[:a].rstrip().endswith("[") or text[b + 1:].lstrip().startswith("]"):
-        return -1, -1
-    return a, b
+def answer_object(text: str) -> dict | None:
+    """The one JSON object in a model's answer, or None. Prose and a code fence around it are fine.
+    The text is read from the left; at every "{" or "[" one whole JSON value is read and stepped over, so
+    an object inside a list is never taken for the answer. Exactly one object must be found this way, and
+    no bracket or brace may be left outside the values read: an answer that is cut off, that sits inside
+    a damaged list or that holds two objects is no answer. Nor is an object that gives a key twice."""
+    def once(pairs):
+        if len({key for key, _ in pairs}) != len(pairs):
+            raise ValueError("a key is given twice")
+        return dict(pairs)
+
+    decoder, found, at = json.JSONDecoder(object_pairs_hook=once), [], 0
+    while at < len(text):
+        if text[at] in "{[":
+            try:
+                value, at = decoder.raw_decode(text, at)
+            except (ValueError, RecursionError):
+                return None
+            if isinstance(value, dict):
+                found.append(value)
+        elif text[at] in "}]":
+            return None
+        else:
+            at += 1
+    return found[0] if len(found) == 1 else None
 
 
 def cross_model_layer(handoff: dict, upstream: dict | None, cmd: str,
@@ -100,13 +118,13 @@ def cross_model_layer(handoff: dict, upstream: dict | None, cmd: str,
     try:
         r = subprocess.run(shlex.split(cmd) + [prompt],
                            capture_output=True, text=True, timeout=120)
-        a, b = object_span(r.stdout)
-        verdict = json.loads(r.stdout[a:b + 1]) if a != -1 and b != -1 else None
-        if not isinstance(verdict, dict):
-            raise ValueError("no JSON object in verifier output")
+        verdict = answer_object(r.stdout)
+        if verdict is None:
+            raise ValueError("no single JSON object in verifier output")
         gaps, contradictions = verdict.get("gaps"), verdict.get("contradictions")
-        if not isinstance(gaps, list) or not isinstance(contradictions, list):
-            raise ValueError("verdict is not {gaps: [...], contradictions: [...]}")
+        if any(not isinstance(found, list) or any(not isinstance(item, str) or not item.strip() for item in found)
+               for found in (gaps, contradictions)):
+            raise ValueError("verdict is not {gaps: [text, ...], contradictions: [text, ...]}")
     except Exception as exc:
         return [], [f"verifier unavailable ({type(exc).__name__}) — degraded "
                     f"to deterministic floor (control arm); pipeline unaffected"]

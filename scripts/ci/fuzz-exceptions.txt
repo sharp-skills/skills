@@ -3,7 +3,8 @@
 # input= narrows a line to the damaged file it is about: a path inside the skill, a temporary file's
 # name, or `stdin`; * matches any run of characters.
 #
-#   not-fuzzed          the script is not run with damaged input at all
+#   not-fuzzed          the script is not run with damaged input at all; or, for a file under examples/,
+#                       the fixture is read by no repeated call
 #   fail-open           on input that cannot be parsed the script MUST exit 0 (checked, not skipped)
 #   accepts-unreadable  the script may exit 0 on input that cannot be parsed
 #

@@ -251,11 +251,12 @@ def guess_kind(what):
 def stores_for(countries, stores=None):
     """(country codes for the app and podcast stores, codes for the map search, note or None).
     A store address always carries a real code: with no country, or only the EU or 'intl', a default is
-    used and said, never a placeholder."""
+    used and said, never a placeholder. --store chooses the app and podcast stores only: the map is
+    searched in the countries named, whatever stores were chosen."""
     own = [{"uk": "gb", "us": "us"}[c] for c in countries if c in ("uk", "us")]
     wide = [None] if not own or any(c in ("eu", "intl") for c in countries) else []      # the map without a country limit
     if stores:
-        return list(stores), list(stores), None
+        return list(stores), own + wide, None
     ccs, note = list(own), None
     if "eu" in countries:
         ccs += ["de", "fr"]
@@ -406,11 +407,14 @@ def ledger_text(name, kind, rows, args=None):
            "# After each, replace its ? with one of:  found  /  none  /  not checked",
            "#   found       = a product, company, shop, account, package or page bears the exact name (joined,",
            "#                 split or as a handle), in ANY line of business. Last field: the name as shown, who,",
-           "#                 and the link you will cite in the report.",
+           "#                 and the link you will cite in the report. Write the link bare, with a space or the",
+           "#                 end of the line after it: every character up to there is read as part of the link.",
            "#   none        = the answer was read and nothing in it bears the exact name.",
            "#   not checked = the site refused, the fetch failed twice, or a person or hook denied it. Last field: why.",
-           "#                 A refusal is a legitimate outcome when it is real. Start the reason with what happened:",
-           "#                 'the person declined: ...', 'denied by permission: ...', 'site refused: 403'.",
+           "#                 A refusal is a legitimate outcome when it is real. The final check takes a reason as",
+           "#                 final only if it STARTS with one of these, then a colon and what happened:",
+           "#                 %s." % ", ".join("'%s'" % o for o in FINAL),
+           "#                 For a web search also: %s." % ", ".join("'%s'" % o for o in FINAL_WEB),
            "# A page bearing the exact name in ANY search result, also on a site not listed here, gets its own line:",
            "#   found | where | link | name, who",
            "# Only if this session has neither a web-search nor a page-fetch tool, add the line:",
@@ -421,8 +425,14 @@ def ledger_text(name, kind, rows, args=None):
     return "\n".join(out) + "\n"
 
 
-# An apostrophe belongs to an address only inside its path (/wiki/Levi's), never in the site name or as a closing quote.
-URL_RE = re.compile(r"https?://[^\s|<>\"'`\]/]+(?:/(?:[^\s|<>\"'`\]]|'(?=\w))*)?")
+# A link in the ledger is taken whole: every character up to the next space. Nothing is trimmed from it,
+# because a bracket, an apostrophe, a full stop or a "!" can be part of a page's address.
+LEDGER_LINK_RE = re.compile(r"https?://\S+")
+# A link in the report stands in running text. It ends at a space or at one of the marks that enclose a
+# link in text and cannot stand in an address: < > " `. What may or may not belong to it at its end is
+# decided by trying both (report_links).
+REPORT_LINK_RE = re.compile(r"https?://[^\s<>\"`]+")
+MAYBE_END = ".,;:!?*'|"         # may end the address, or the sentence, quote, emphasis or table cell around it
 NONE_RE = re.compile(r"\b(no|none|nothing|not any|zero|not find|didn'?t find|couldn'?t find|unable to find)\b", re.I)
 SUBJ_RE = re.compile(r"\b(found|seen|exists?|turned up|c[ao]mes? up|identified|namesakes?|match(es)?|conflicts?|hits?|"
                      r"(this|that|the)( exact| same)? name|same name|exact name)\b", re.I)
@@ -442,25 +452,47 @@ SEARCH_KEYS = ("q", "term", "query", "search", "keywords", "search_query", "s", 
 
 
 def address(u):
-    """An address taken apart: (site with any unusual port, path, the parameters that matter, the fragment if it names a
-    thing). Two links are the same page only if all four are equal. The path keeps its capitals
-    (youtu.be/AbC is not youtu.be/abc), and so do parameter names; a final "!" belongs to the address
-    (/wiki/Yahoo!); a fragment counts when it carries a value or a route
-    (#caseNumber=..., #/package), not when it is a place on the page."""
+    """An address taken apart: (site with any port that is not the usual one, path, the parameters that
+    matter, the fragment if it names a thing). Two links are the same page only if all four are equal.
+    Nothing is cut from the text given: every character of it counts. What is not compared: http or
+    https, capitals in the site name, a leading www., the usual port, one final "/", the order of the
+    parameters, and parameters that only say where a visitor came from (TRACKING). The path keeps its
+    capitals (youtu.be/AbC is not youtu.be/abc), and so do parameter names; a fragment counts when it
+    carries a value or a route (#caseNumber=..., #/package), not when it is a place on the page."""
     try:
-        p = urlsplit(u.strip().rstrip(".,;:?)*"))
+        p = urlsplit(u.strip())
         host, port = (p.hostname or "").lower(), p.port
     except ValueError:
         return None
     if not host:
         return None
     host = host[4:] if host.startswith("www.") else host
-    if port and port != {"http": 80, "https": 443}.get(p.scheme.lower()):
+    if p.username is not None or p.password is not None:        # a login in the address is part of it
+        host = "%s:%s@%s" % (p.username, p.password, host)
+    if port is not None and port != {"http": 80, "https": 443}.get(p.scheme.lower()):
         host += ":%d" % port
+    apple = host == "apple.com" or host.endswith(".apple.com")
     query = tuple(sorted((k, v) for k, v in parse_qsl(p.query, keep_blank_values=True)
-                         if not TRACKING.match(k.lower())))
+                         if not TRACKING.match(k.lower()) and not (apple and k == "uo")))
     frag = p.fragment if re.search(r"[=/]", p.fragment) and not p.fragment.startswith(":~:") else ""
     return host, p.path.rstrip("/"), query, frag
+
+
+def report_links(report):
+    """Every address that a link written in the report may stand for. A link in a sentence can be followed
+    by a full stop, a closing bracket or a quote that is not part of it, and the text alone does not say
+    which. So nothing is decided here: the link as written is one candidate, and so is each shorter form
+    made by taking one such character off its end (a closing bracket only while it has no opening one
+    inside the link). A finding is cited if its address equals one of the candidates. The price of this
+    tolerance, stated: a report that cites only /wiki/Yahoo! also passes for a finding at /wiki/Yahoo."""
+    out = set()
+    for link in REPORT_LINK_RE.findall(report.replace("](", "] (")):       # [text](link): the text ends at "]"
+        out.add(link)
+        while link and (link[-1] in MAYBE_END or (link[-1] in ")]" and
+                                                 link.count(link[-1]) > link.count("(" if link[-1] == ")" else "["))):
+            link = link[:-1]
+            out.add(link)
+    return out
 
 
 def is_search(u):
@@ -472,7 +504,7 @@ def is_search(u):
     if a is None:
         return True
     steps = [seg.split(".")[0].lower() for seg in a[1].split("/")]
-    if re.search(r"(^|\.)google\.[a-z.]+$", a[0]) and "/maps/search/" in a[1].lower() + "/":
+    if re.search(r"(^|\.)google\.[a-z.]+$", a[0].split("@")[-1].split(":")[0]) and "/maps/search/" in a[1].lower() + "/":
         return True
     return ("search" in steps and bool(a[2])) or any(
         k in SEARCH_KEYS or "search" in k or (k == "action" and ("search" in v.lower() or "query" in v.lower()))
@@ -481,11 +513,10 @@ def is_search(u):
 
 def report_addresses(report):
     """Every address in the report, taken apart, plus every bare domain name written in it."""
-    urls = URL_RE.findall(report)
-    links = {address(u) for u in urls} | {address(u.rstrip(".,;:?)*!")) for u in urls}     # "!" may end the sentence
+    links = {address(u) for u in report_links(report)}
     links.discard(None)
     domains = {d.strip(".-").lower() for d in re.findall(r"(?<![\w@/.-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?![\w-])", report.lower())}
-    domains |= {a[0].split(":")[0] for a in links}
+    domains |= {a[0].split("@")[-1].split(":")[0] for a in links}
     return links, {d[4:] if d.startswith("www.") else d for d in domains}
 
 
@@ -504,20 +535,22 @@ def read_ledger(path):
     return planned, rows
 
 
-TRACKING = re.compile(r"^(utm_\w+|uo|ref|mt|fbclid|gclid)$")      # says where a visitor came from, not which page
-# Reasons that make "not checked" a legitimate final outcome rather than work left undone.
-DENIED_RE = re.compile(
-    r"\b(person|user|owner|client|customer)\b.{0,25}\b(declined|refused|said no|asked (me |us )?not|did not (allow|agree|consent)|"
-    r"does not want|do not want|forbade|forbids)\b|\b(called|said|marked|told|labelled|labeled)\b.{0,40}\bconfidential\b|"
-    r"\b(hook|permission|policy)\b.{0,40}\b(denied|blocked|refused|forbids?|disallow\w*|declined)\b|"
-    r"\b(denied|blocked|refused|forbidden|declined)\b.{0,30}\b(hook|permission|policy|person|user)\b|"
-    r"\bno web[- ]search tool\b|\bweb[- ]search tool\b.{0,20}\b(not available|unavailable|missing|disabled)\b", re.I)
-SITE_REFUSED_RE = re.compile(
-    r"for the person to open|\b(401|403|429|451)\b|robots|captcha|robot check|log[- ]?in\b|sign[- ]?in\b|"
-    r"refus\w+ automated|site refus|access denied|consent (page|wall)|paywall|bot (check|protection)", re.I)
-# A search that was tried again and failed again is closed; one failure is not enough.
-TWICE_RE = re.compile(r"\b(timed out|time-?outs?|failed|errors?|no answer|did not (answer|load|respond))\b.{0,40}"
-                      r"\b(twice|two times|2 times|both times|again)\b", re.I)
+# Parameters that say where a visitor came from, not which page: these names and no others. (A store link
+# of Apple's also carries uo=<number> for the same purpose; address() leaves it out on apple.com only.)
+TRACKING = re.compile(r"^(utm_\w+|fbclid|gclid|gclsrc|dclid|gbraid|wbraid|msclkid|mc_cid|mc_eid|igshid|yclid|twclid|ttclid)$")
+# Reasons that make "not checked" a final outcome rather than work left undone. A reason counts only if it
+# STARTS with one of these openings; the ledger header and the final check print them. Free wording was
+# read too kindly: "timed out once, did not try again" has the words of a second try.
+FINAL = ("the person declined", "denied by permission", "site refused", "for the person to open")
+# A web search is also closed when there is no tool for it, or when it failed, was run again and failed again.
+FINAL_WEB = ("no web-search tool", "failed twice", "timed out twice")
+
+
+def is_final(reason, openings=FINAL):
+    low = re.sub(r"\s+", " ", reason.strip().lower())
+    return any(low == o or (low.startswith(o) and not is_word_char(low[len(o)]) and low[len(o)] != "-") for o in openings)
+
+
 MAX_LEDGER = 2 * 1024 * 1024
 MAX_REPORT = 5 * 1024 * 1024
 
@@ -526,7 +559,7 @@ def finding_links(r):
     """Links that identify the finding itself: its own page, written in the last field, or the address
     when the address is the found page (a package, a shop, a domain). A search address is never the
     finding, wherever it is written."""
-    urls = [u for u in URL_RE.findall(r["seen"]) if not is_search(u)]
+    urls = [u for u in LEDGER_LINK_RE.findall(r["seen"]) if not is_search(u)]
     if r["address"].startswith("http") and not is_search(r["address"]):
         urls.append(r["address"])
     return [u for u in urls if address(u)]
@@ -611,30 +644,30 @@ def verify(ledger_path, report_path=None):
                         "browser tool for the addresses, never curl), then write found, none or not checked + why:\n%s"
                         % (len(blank), "\n".join("      %s  %s" % (r["place"], r["address"]) for r in blank)))
     if not no_tools:
-        web_undone = [r for r in rows if is_web(r) and r["outcome"] == "not checked"
-                      and not TWICE_RE.search(r["seen"]) and not DENIED_RE.search(r["seen"]) and not SITE_REFUSED_RE.search(r["seen"])]
+        web_undone = [r for r in rows if is_web(r) and r["outcome"] == "not checked" and not is_final(r["seen"], FINAL + FINAL_WEB)]
         if web_undone:
             problems.append("the web searches were not run, so nothing was looked for. Looking the name up is what the "
                             "person asked for: no further consent is needed. Run now with the web-search tool:\n%s\n"
                             "      A real refusal is a legitimate outcome and passes: if the person said no or called the "
                             "name confidential, or a hook or permission denied the search, or the search service itself "
                             "refused (403, 429, robot check: do not retry), or there is no web-search "
-                            "tool, write exactly that as the reason ('site refused: 403', 'the person declined: <their words>', 'denied by "
-                            "permission: <the message>', 'no web-search tool in this session'). So does a search that failed, was run "
-                            "again and failed again ('timed out twice'). Never write it if it "
-                            "did not happen.\n"
+                            "tool, say so. The reason must START with one of these, word for word, then a colon and what "
+                            "happened: %s. So does a search that failed, was run again and failed again: start with "
+                            "'failed twice' or 'timed out twice'. Any other wording is read as work left undone. Never "
+                            "write it if it did not happen.\n"
                             "      (only if this session has no web-search and no page-fetch tool at all, add the "
                             "ledger line: %s | - | - | this session has no web search and no page fetch)"
-                            % ("\n".join("      " + r["address"] for r in web_undone), NO_TOOLS))
+                            % ("\n".join("      " + r["address"] for r in web_undone),
+                               ", ".join("'%s'" % o for o in FINAL[:3] + FINAL_WEB[:1]), NO_TOOLS))
         todo = [r for r in rows if not is_web(r) and r["address"].startswith("http")
                 and not r["seen"].startswith("for the person to open")]
-        skipped = [r for r in todo if r["outcome"] == "not checked"
-                   and not DENIED_RE.search(r["seen"]) and not SITE_REFUSED_RE.search(r["seen"])]
+        skipped = [r for r in todo if r["outcome"] == "not checked" and not is_final(r["seen"])]
         if todo and len(skipped) * 2 > len(todo):
             problems.append("%d of %d addresses are 'not checked' without a refusal: too few were read to say anything. "
                             "A failed shell download is not a refusal: open these now with the page-fetch or browser "
-                            "tool (a site's refusal, or the person's or a hook's, passes when the reason says so):\n%s"
-                            % (len(skipped), len(todo), "\n".join("      " + r["address"] for r in skipped)))
+                            "tool (a site's refusal, or the person's or a hook's, passes when the reason starts with %s):\n%s"
+                            % (len(skipped), len(todo), " or ".join("'%s'" % o for o in FINAL[:3]),
+                               "\n".join("      " + r["address"] for r in skipped)))
     tally = ("Exact name: found at %d place%s \u00b7 none in the results read at %d \u00b7 not checked %d"
              % (len(found), "" if len(found) == 1 else "s", len(none), len(nc)))
     if any(is_web(r) and r["outcome"] == "not checked" for r in rows) and not no_tools and \
@@ -658,7 +691,9 @@ def verify(ledger_path, report_path=None):
     if missing:
         problems.append("%d namesake(s) in the ledger are not in the report. Add each with its link (one row in the "
                         "'What was found' table, even for another line of business: risk Low, unless the well-known marks rule in assess.md rates it higher; a registered domain "
-                        "goes under Domains), and make the summary line agree:\n%s"
+                        "goes under Domains), and make the summary line agree. A link in the ledger is read whole, up to "
+                        "the next space: if a bracket or full stop typed after it was taken into the link below, correct "
+                        "the ledger line:\n%s"
                         % (len(missing), "\n".join("      %s: %s  %s" % (r["place"], r["seen"][:90],
                            finding_links(r)[0]) for r in missing)))
     nc_missing = []

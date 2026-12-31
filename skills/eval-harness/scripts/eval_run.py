@@ -52,8 +52,23 @@ BLOCKING_PREFIXES = (
 )
 
 
+JUDGE_LABELS = ("pass", "warn", "fail")      # the only labels a judge verdict may carry
+
+
 class EvalInputError(Exception):
     """Usage, input, parse, or config error."""
+
+
+def is_number(value: Any, low: float, high: float) -> bool:
+    """A real number from low to high. Not true/false, not text, and not nan or infinity: compared with
+    one of those, every score passes or every score fails, whatever the run did."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
+
+
+def number(value: Any, what: str, low: float, high: float) -> float:
+    if not is_number(value, low, high):
+        raise EvalInputError(f"{what} must be a number from {low:g} to {high:g}, got {str(value)[:40]!r}")
+    return float(value)
 
 
 def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -64,6 +79,53 @@ def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]
         else:
             merged[key] = value
     return merged
+
+
+TYPE_NAMES = ("any", "str", "int", "number", "bool", "list", "dict")
+
+
+def check_rubric(rubric: dict[str, Any]) -> None:
+    """Every setting of the rubric is checked for type before a single event is scored. A setting of the
+    wrong type is refused, never replaced by a default or read as "nothing to check": either would quietly
+    switch a part of the gate off."""
+    def names(holder: dict[str, Any], key: str, where: str) -> None:
+        value = holder.get(key)
+        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+            raise EvalInputError(f"rubric {where}{key} must be a list of text")
+
+    def section(key: str, texts: tuple[str, ...], flags: tuple[str, ...], lists: tuple[str, ...]) -> dict[str, Any]:
+        value = rubric.get(key)
+        if not isinstance(value, dict):
+            raise EvalInputError(f"rubric {key} must be an object")
+        for name in texts:
+            if name in value and not isinstance(value[name], str):
+                raise EvalInputError(f"rubric {key}.{name} must be text")
+        for name in flags:
+            if name in value and not isinstance(value[name], bool):
+                raise EvalInputError(f"rubric {key}.{name} must be true or false")
+        for name in lists:
+            if name in value:
+                names(value, name, key + ".")
+        return value
+
+    weights = rubric.get("weights")
+    if not isinstance(weights, dict) or set(weights) != set(DEFAULT_RUBRIC["weights"]):
+        raise EvalInputError(f"rubric weights must be an object with exactly: {', '.join(DEFAULT_RUBRIC['weights'])}")
+    weight_total = sum(number(value, f"rubric weight {name!r}", 0, 100) for name, value in weights.items())
+    if round(weight_total, 6) != 100.0:
+        raise EvalInputError(f"rubric weights must sum to 100, got {weight_total:g}")
+    number(rubric.get("min_score"), "rubric min_score", 0, 100)
+    for key in ("scored_kinds", "required_meta_fields", "required_output_fields", "blocking_statuses"):
+        names(rubric, key, "")
+    fields = rubric.get("required_event_fields")
+    if not isinstance(fields, dict) or any(kind not in TYPE_NAMES for kind in fields.values()):
+        raise EvalInputError(f"rubric required_event_fields must be an object of field: type, type one of {', '.join(TYPE_NAMES)}")
+    if not isinstance(rubric.get("output_fields_meta_key"), str):
+        raise EvalInputError("rubric output_fields_meta_key must be text")
+    confidence = section("confidence", ("meta_key",), ("required", "blocking"), ())
+    number(confidence.get("threshold"), "rubric confidence.threshold", 0, 1e9)
+    section("schema", ("meta_key",), ("required",), ())
+    section("alerts", (), (), ("meta_keys", "blocking_labels"))
 
 
 def load_rubric(path: str | None) -> dict[str, Any]:
@@ -83,12 +145,7 @@ def load_rubric(path: str | None) -> dict[str, Any]:
     weights = merged.get("weights", {})
     if not isinstance(weights, dict):
         raise EvalInputError("rubric weights must be an object")
-    try:
-        weight_total = sum(float(value) for value in weights.values())
-    except (TypeError, ValueError) as exc:
-        raise EvalInputError("rubric weights must be numeric") from exc
-    if round(weight_total, 6) != 100.0:
-        raise EvalInputError(f"rubric weights must sum to 100, got {weight_total:g}")
+    check_rubric(merged)
     return merged
 
 
@@ -302,13 +359,31 @@ def _judge_digest(events: list[dict[str, Any]], rubric: dict[str, Any]) -> dict[
     return {"events": rows}
 
 
-def object_span(text: str) -> tuple[int, int]:
-    """Where the JSON object in a model's answer starts and ends; (-1, -1) if there is none. Prose or a code
-    fence around it is fine. An object inside a list is not the answer that was asked for."""
-    a, b = text.find("{"), text.rfind("}")
-    if a == -1 or b < a or text[:a].rstrip().endswith("[") or text[b + 1:].lstrip().startswith("]"):
-        return -1, -1
-    return a, b
+def answer_object(text: str) -> dict | None:
+    """The one JSON object in a model's answer, or None. Prose and a code fence around it are fine.
+    The text is read from the left; at every "{" or "[" one whole JSON value is read and stepped over, so
+    an object inside a list is never taken for the answer. Exactly one object must be found this way, and
+    no bracket or brace may be left outside the values read: an answer that is cut off, that sits inside
+    a damaged list or that holds two objects is no answer. Nor is an object that gives a key twice."""
+    def once(pairs):
+        if len({key for key, _ in pairs}) != len(pairs):
+            raise ValueError("a key is given twice")
+        return dict(pairs)
+
+    decoder, found, at = json.JSONDecoder(object_pairs_hook=once), [], 0
+    while at < len(text):
+        if text[at] in "{[":
+            try:
+                value, at = decoder.raw_decode(text, at)
+            except (ValueError, RecursionError):
+                return None
+            if isinstance(value, dict):
+                found.append(value)
+        elif text[at] in "}]":
+            return None
+        else:
+            at += 1
+    return found[0] if len(found) == 1 else None
 
 
 def llm_judge(events: list[dict[str, Any]], rubric: dict[str, Any],
@@ -337,9 +412,13 @@ def llm_judge(events: list[dict[str, Any]], rubric: dict[str, Any],
     try:
         r = subprocess.run(shlex.split(cmd) + [prompt],
                            capture_output=True, text=True, timeout=120)
-        a, b = object_span(r.stdout)
-        verdict = json.loads(r.stdout[a:b + 1]) if a != -1 and b != -1 else None
-        return verdict if isinstance(verdict, dict) else None
+        verdict = answer_object(r.stdout)
+        if verdict is None or not is_number(verdict.get("score"), 0, 100) or verdict.get("label") not in JUDGE_LABELS:
+            return None
+        findings = verdict.get("findings", [])
+        if not isinstance(findings, list) or any(not isinstance(item, dict) for item in findings):
+            return None
+        return verdict
     except Exception:
         return None
 
@@ -411,6 +490,14 @@ def load_baseline(path: pathlib.Path) -> dict[str, Any]:
         raise EvalInputError(f"cannot read baseline: {exc}") from exc
     if not isinstance(data, dict) or "overall" not in data or "agent_scores" not in data:
         raise EvalInputError(f"baseline has no overall/agent_scores: {path}")
+    number(data["overall"], "baseline overall", 0, 100)
+    if not isinstance(data["agent_scores"], dict):
+        raise EvalInputError(f"baseline agent_scores must be an object: {path}")
+    for agent, score in data["agent_scores"].items():
+        number(score, f"baseline score of {agent!r}", 0, 100)
+    flags = data.get("flags") or []
+    if not isinstance(flags, list) or any(not isinstance(item, str) for item in flags):
+        raise EvalInputError(f"baseline flags must be a list of text: {path}")
     return data
 
 
@@ -474,7 +561,7 @@ def print_report(trace_path: pathlib.Path, result: dict[str, Any], min_score: fl
         print("\njudge (advisory, separate from the structural score):")
         if judge_result is None:
             if judge_cmd_given:
-                print("  unavailable: --judge-cmd failed soft (no binary / timeout / non-JSON); structural score unchanged")
+                print("  unavailable: --judge-cmd failed soft (no binary / timeout / not the JSON verdict asked for); structural score unchanged")
             else:
                 print("  unavailable: llm_judge() stub returned None; pass --judge-cmd to wire a real judge")
             print("  [INFO] JUDGE_UNAVAILABLE")
@@ -507,7 +594,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.trace_id and args.latest:
             raise EvalInputError("--latest and trace_id are mutually exclusive")
         rubric = load_rubric(args.rubric)
-        min_score = float(args.min_score if args.min_score is not None else rubric.get("min_score", 80))
+        min_score = number(args.min_score if args.min_score is not None else rubric["min_score"], "the minimum score", 0, 100)
+        max_drop = number(args.max_drop, "--max-drop", 0, 100)
         traces_dir = pathlib.Path(args.traces_dir)
         trace_path = resolve_trace_path(args.trace_id, args.latest, traces_dir)
         events = load_events(trace_path)
@@ -519,7 +607,7 @@ def main(argv: list[str] | None = None) -> int:
         regressions: list[str] = []
         if args.baseline:
             baseline = load_baseline(pathlib.Path(args.baseline))
-            lines, regressions = compare_to_baseline(result, baseline, args.max_drop)
+            lines, regressions = compare_to_baseline(result, baseline, max_drop)
             print(f"\nbaseline comparison ({args.baseline}):")
             for line in lines:
                 print(f"  {line}")

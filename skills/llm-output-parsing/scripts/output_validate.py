@@ -26,6 +26,9 @@ Schema shape (out.schema.json): a JSON-Schema subset —
   {"required": ["action"],
    "properties": {"action": {"type": "string", "enum": ["approve", "reject"]},
                   "confidence": {"type": "number", "minimum": 0, "maximum": 100}}}
+Only these four keywords are applied. The schema is checked before the output is read: a type name
+this check does not know, a bound that is not a finite number, or a schema with neither `required`
+nor `properties` is bad input (exit 2), because it would check nothing.
 
 Exit codes: 0 = valid, 1 = unextractable/invalid (re-ask), 2 = bad input.
 Stdlib only.
@@ -35,13 +38,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
 
 TYPES = {
-    "string": str, "object": dict, "array": list, "boolean": bool,
+    "string": str, "object": dict, "array": list, "boolean": bool, "null": type(None),
 }
+TYPE_NAMES = tuple(TYPES) + ("number", "integer")
 
 
 def die(msg: str) -> "NoReturn":
@@ -85,8 +90,33 @@ def type_ok(value, jtype: str) -> bool:
         if isinstance(value, bool):
             return False
         return isinstance(value, int) if jtype == "integer" else isinstance(value, (int, float))
-    py = TYPES.get(jtype)
-    return isinstance(value, py) if py else True
+    return isinstance(value, TYPES[jtype])
+
+
+def check_schema(schema) -> None:
+    """The schema is the caller's input: read all of it before the output, and refuse (exit 2) whatever
+    this check cannot apply. A part it did not understand would otherwise be skipped, and the output
+    would pass a check that was never made."""
+    if not isinstance(schema, dict):
+        die("schema must be a JSON object")
+    required, props = schema.get("required", []), schema.get("properties", {})
+    if not isinstance(required, list) or not all(isinstance(r, str) for r in required):
+        die("schema: 'required' must be a list of field names")
+    if not isinstance(props, dict):
+        die("schema: 'properties' must be an object")
+    if not required and not props:
+        die("schema: no 'required' and no 'properties', so it checks nothing")
+    for key, spec in props.items():
+        if not isinstance(spec, dict):
+            die(f"schema: the entry for {key!r} must be an object")
+        if "type" in spec and (not isinstance(spec["type"], str) or spec["type"] not in TYPE_NAMES):
+            die(f"schema: type of {key!r} must be one of {', '.join(TYPE_NAMES)}")
+        if "enum" in spec and not isinstance(spec["enum"], list):
+            die(f"schema: enum of {key!r} must be a list")
+        for bound in ("minimum", "maximum"):
+            if bound in spec and (not isinstance(spec[bound], (int, float)) or isinstance(spec[bound], bool)
+                                  or (isinstance(spec[bound], float) and not math.isfinite(spec[bound]))):
+                die(f"schema: {bound} of {key!r} must be a finite number")
 
 
 def main() -> int:
@@ -97,10 +127,9 @@ def main() -> int:
 
     try:
         schema = json.loads(Path(args.schema).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read schema {args.schema}: {exc}")
-    if not isinstance(schema, dict):
-        die("schema must be a JSON object")
+    except (OSError, ValueError, RecursionError) as exc:
+        die(f"cannot read schema {args.schema}: {type(exc).__name__}: {str(exc)[:200]}")
+    check_schema(schema)
     try:
         data = Path(args.output).read_bytes()
     except OSError as exc:
@@ -137,8 +166,8 @@ def main() -> int:
         print("✗ top-level output is not an object", file=sys.stderr)
         return 1
 
-    props = schema.get("properties") or {}
-    for req in schema.get("required") or []:
+    props = schema.get("properties", {})
+    for req in schema.get("required", []):
         if req not in doc:
             problems.append(f"missing required field {req!r}")
     for key, spec in props.items():
@@ -153,6 +182,9 @@ def main() -> int:
         if enum is not None and val not in enum:
             problems.append(f"field {key!r} = {val!r} not in enum {enum}")
         if isinstance(val, (int, float)) and not isinstance(val, bool):
+            if isinstance(val, float) and not math.isfinite(val):       # nan and infinity pass every comparison below
+                problems.append(f"field {key!r} = {val} is not a finite number")
+                continue
             if "minimum" in spec and val < spec["minimum"]:
                 problems.append(f"field {key!r} = {val} below minimum {spec['minimum']}")
             if "maximum" in spec and val > spec["maximum"]:

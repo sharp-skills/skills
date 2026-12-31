@@ -36,6 +36,40 @@ def die(msg: str) -> "NoReturn":
     sys.exit(2)
 
 
+def is_count(value) -> bool:
+    """A finite number, zero or more. Not text, not true/false, not nan or infinity."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < math.inf
+
+
+AGENT_LIMITS = ("max_input_tokens", "max_output_tokens", "max_steps")
+RUN_LIMITS = ("max_total_tokens", "max_steps")
+
+
+def check_budgets(budgets) -> None:
+    """Every limit is checked for type before it is compared with anything. A limit that is text, nan or
+    infinity would let every run pass, and a misspelt one would limit nothing: both are refused."""
+    if not isinstance(budgets, dict):
+        die("budgets must be a JSON object")
+
+    def limits(found, where: str, known: tuple) -> None:
+        if not isinstance(found, dict):
+            die(f"{where} must be an object of limits")
+        for key, value in found.items():
+            if key.startswith("max_") and key not in known:
+                die(f"{where}: unknown limit {key!r} (known: {', '.join(known)})")
+            if key in known and value is not None and not is_count(value):
+                die(f"{where}: {key} is not a finite number (zero or more): {str(value)[:40]!r}")
+
+    limits(budgets.get("run", {}), "run", RUN_LIMITS)
+    agents = budgets.get("agents", {})
+    if not isinstance(agents, dict):
+        die("agents must be an object of agent: limits")
+    for agent, found in agents.items():
+        limits(found, f"agents.{agent}", AGENT_LIMITS)
+    if not isinstance(budgets.get("require_coverage", False), bool):
+        die("require_coverage must be true or false")
+
+
 def resolve_trace(trace_id: str | None, latest: bool, traces_dir: pathlib.Path) -> pathlib.Path:
     if latest:
         if not traces_dir.is_dir():
@@ -65,8 +99,9 @@ def load_events(path: pathlib.Path) -> list[dict]:
                 ev = json.loads(line)
             except json.JSONDecodeError as exc:
                 die(f"invalid JSON on line {n}: {exc}")
-            if isinstance(ev, dict):
-                events.append(ev)
+            if not isinstance(ev, dict):    # skipped in silence, the line's spend would not be counted
+                die(f"line {n} is not a JSON object")
+            events.append(ev)
     except OSError as exc:
         die(f"cannot read trace: {exc}")
     if not events:
@@ -86,11 +121,12 @@ def tally(events: list[dict]) -> tuple[dict, int, int]:
         a = per_agent.setdefault(agent, {"input": 0, "output": 0, "steps": 0})
         for key, field in (("input", "input_tokens"), ("output", "output_tokens")):
             v = ev.get(field)
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                if isinstance(v, float) and not math.isfinite(v):
-                    die(f"{agent}: {field} is not a finite number")
-                a[key] += int(v)
-                total_tokens += int(v)
+            if v is None:           # an event without a count (a tool call, a note) spends nothing
+                continue
+            if not is_count(v):     # text, true/false, nan, infinity, below zero: not counted as 0, refused
+                die(f"{agent}: {field} is not a finite number of tokens (zero or more): {str(v)[:40]!r}")
+            a[key] += int(v)
+            total_tokens += int(v)
         a["steps"] += 1
     return per_agent, total_tokens, steps
 
@@ -107,6 +143,7 @@ def main() -> int:
         budgets = json.loads(pathlib.Path(args.budgets).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         die(f"cannot read budgets: {exc}")
+    check_budgets(budgets)
 
     trace = resolve_trace(args.trace_id, args.latest, pathlib.Path(args.traces_dir))
     per_agent, total_tokens, steps = tally(load_events(trace))
@@ -119,7 +156,7 @@ def main() -> int:
     for agent, a in sorted(per_agent.items()):
         b = agent_budgets.get(agent)
         verdict = "unbudgeted"
-        if b:
+        if b is not None:
             probs = []
             if b.get("max_input_tokens") is not None and a["input"] > b["max_input_tokens"]:
                 probs.append(f"input {a['input']}>{b['max_input_tokens']}")

@@ -19,7 +19,7 @@ There are two ways to invoke the seam:
 python3 eval_run.py --latest --judge-cmd "my-judge-cli --json"
 ```
 
-The verdict is **advisory and separate from the structural score** — it is printed under a `judge:` section and **never changes the structural exit code**. `examples/fake_judge.py` is a model-free stand-in used by the self-test to prove the seam wires end-to-end and stays advisory.
+The verdict is **advisory and separate from the structural score** — it is printed under a `judge:` section and **never changes the structural exit code**. It must be the one JSON object in the judge's output (prose or a code fence around it is fine), with a `score` from 0 to 100, a `label` of `pass`, `warn` or `fail` and, if given, `findings` as a list of objects; anything else — an object inside a list, two objects, a missing or non-numeric score — is reported as `JUDGE_UNAVAILABLE`, never shown as a verdict. `examples/fake_judge.py` is a model-free stand-in used by the self-test to prove the seam wires end-to-end and stays advisory.
 
 ## Why the stub returns None
 

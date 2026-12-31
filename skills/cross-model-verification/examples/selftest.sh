@@ -39,5 +39,18 @@ out=$(python3 "$V" handoff.good.json --spec handoff-spec.json --upstream bluepri
 out=$(python3 "$V" handoff.good.json --spec handoff-spec.json --upstream blueprint.json --verifier-cmd "python3 fake_verifier_malformed.py 'Here [1]: {\"gaps\":[\"g\"],\"contradictions\":[]} Done.'" 2>&1); code=$?
 [ $code -eq 1 ] && echo "$out" | grep -q "cross-model" && echo "PASS  a verdict with prose around it is read" || { echo "FAIL  prose around the verdict (got $code)"; fail=1; }
 
+# the verdict is the one JSON object in the answer, whatever else stands around it in a list, and its
+# two lists hold text: anything else is no verdict, and the check falls back to the floor
+soft() { # soft <label> <verdict text>
+  out=$(python3 "$V" handoff.good.json --spec handoff-spec.json --upstream blueprint.json --verifier-cmd "python3 fake_verifier_malformed.py '$2'" 2>&1); code=$?
+  [ $code -eq 0 ] && echo "$out" | grep -q "control arm" && echo "PASS  $1 is no verdict -> floor, exit 0" || { echo "FAIL  $1 taken for a verdict (got $code)"; fail=1; }
+}
+soft "an object between other items of a list" '[0,{"gaps":["x"],"contradictions":[]},0]'
+soft "an object inside a list that is cut off" '[0,{"gaps":["x"],"contradictions":[]},'
+soft "two objects"                             '{"gaps":[],"contradictions":[]} {"gaps":["x"],"contradictions":[]}'
+soft "a gap that is not text"                  '{"gaps":[null],"contradictions":[]}'
+soft "a verdict that gives a key twice"        '{"gaps":["x"],"gaps":[],"contradictions":[]}'
+soft "a verdict that is cut off"               '{"gaps":["x"],"contradictions":[]'
+
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

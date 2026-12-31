@@ -23,6 +23,13 @@ incapable of corrupting the wiring it reads.
   the savings. The classifier's job is to beat keywords on recall, not to
   hold authority.
 
+A force rule that is not applied is the same incident by another road, so the
+whole config is checked before any goal is routed: every rule is a JSON list
+`[name, pattern]` (never an object), the pattern compiles, and every group or
+template a rule, a template or a short route names is defined. Anything else is
+exit 2. The classifier's answer must be the one JSON object in its output; an
+object inside a list, or two objects, falls back to the rules.
+
 Hence the asymmetry: the LLM can only *narrow within a template*, rules can
 only *add*, and the spine can't be touched by either.
 

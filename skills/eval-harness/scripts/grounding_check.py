@@ -46,6 +46,9 @@ STOP = {
 }
 
 
+ENTAILS = ("yes", "no", "partial")      # the only verdicts the entailment verifier may give
+
+
 def die(msg: str) -> "NoReturn":
     print(f"ERROR: {msg}", file=sys.stderr)
     sys.exit(2)
@@ -66,13 +69,31 @@ def terms(text: str) -> set[str]:
     return {w for w in words if len(w) > 2 and w not in STOP}
 
 
-def object_span(text: str) -> tuple[int, int]:
-    """Where the JSON object in a model's answer starts and ends; (-1, -1) if there is none. Prose or a code
-    fence around it is fine. An object inside a list is not the answer that was asked for."""
-    a, b = text.find("{"), text.rfind("}")
-    if a == -1 or b < a or text[:a].rstrip().endswith("[") or text[b + 1:].lstrip().startswith("]"):
-        return -1, -1
-    return a, b
+def answer_object(text: str) -> dict | None:
+    """The one JSON object in a model's answer, or None. Prose and a code fence around it are fine.
+    The text is read from the left; at every "{" or "[" one whole JSON value is read and stepped over, so
+    an object inside a list is never taken for the answer. Exactly one object must be found this way, and
+    no bracket or brace may be left outside the values read: an answer that is cut off, that sits inside
+    a damaged list or that holds two objects is no answer. Nor is an object that gives a key twice."""
+    def once(pairs):
+        if len({key for key, _ in pairs}) != len(pairs):
+            raise ValueError("a key is given twice")
+        return dict(pairs)
+
+    decoder, found, at = json.JSONDecoder(object_pairs_hook=once), [], 0
+    while at < len(text):
+        if text[at] in "{[":
+            try:
+                value, at = decoder.raw_decode(text, at)
+            except (ValueError, RecursionError):
+                return None
+            if isinstance(value, dict):
+                found.append(value)
+        elif text[at] in "}]":
+            return None
+        else:
+            at += 1
+    return found[0] if len(found) == 1 else None
 
 
 def entailment_layer(passed: list[tuple[str, str, str]], cmd: str) -> tuple[list[str], list[str]]:
@@ -100,15 +121,17 @@ def entailment_layer(passed: list[tuple[str, str, str]], cmd: str) -> tuple[list
         try:
             r = subprocess.run(shlex.split(cmd) + [prompt],
                                capture_output=True, text=True, timeout=120)
-            a, b = object_span(r.stdout)
-            verdict = json.loads(r.stdout[a:b + 1]) if a != -1 and b != -1 else None
-            if not isinstance(verdict, dict):
-                raise ValueError("no JSON object in verifier output")
+            verdict = answer_object(r.stdout)
+            if verdict is None:
+                raise ValueError("no single JSON object in verifier output")
+            ent = verdict.get("entails")
+            ent = ent.strip().lower() if isinstance(ent, str) else None
+            if ent not in ENTAILS:      # an answer without the verdict that was asked for is no answer
+                raise ValueError("verdict is not {entails: yes|no|partial}")
         except Exception as exc:
             return [], [f"entailment verifier unavailable ({type(exc).__name__}) — "
                         f"kept the lexical result (control arm); exit code unaffected"]
         ran += 1
-        ent = str(verdict.get("entails", "")).lower()
         if ent in ("no", "partial"):
             findings.append(
                 f"{cid}: lexical overlap passed but the source does NOT fully "
@@ -128,6 +151,8 @@ def main() -> int:
                     help="external verifier CLI run on structurally-grounded claims (claim+source appended as last arg); "
                          "JSON verdict on stdout; fails soft; advisory (never changes the exit code)")
     args = ap.parse_args()
+    if not 0 <= args.min_support <= 1:      # also refuses nan, which would make every comparison false
+        die("--min-support must be a number from 0 to 1")
 
     out = load(args.output, "output")
     ctx = load(args.context, "context")

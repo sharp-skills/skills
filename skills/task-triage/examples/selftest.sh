@@ -55,5 +55,40 @@ broken "a force rule that is not valid"         'c["force_rules"][0][1] = "("'
 broken "force_rules: false"                     'c["force_rules"] = False'
 broken "a keyword pattern that is not valid"    'c["template_keywords"][-1][1] = "("'
 
+# a rule of the wrong shape is a config error too. Written as an object, a force rule used to be read as
+# the pair of its key names: the config "worked" and the legal group was never forced in
+broken "a force rule written as an object"      'c["force_rules"] = [{"name": "legal", "pattern": "pay"}]'
+broken "a force rule with three parts"          'c["force_rules"][0].append("x")'
+broken "a force rule whose pattern is a number" 'c["force_rules"][0][1] = 5'
+broken "a force rule for a group nobody defined" 'c["force_rules"][0][0] = "leagl"'
+broken "a keyword rule written as an object"    'c["template_keywords"][0] = {"content": "blog"}'
+broken "a keyword rule for an unknown template" 'c["template_keywords"][0][0] = "contnet"'
+broken "a template that names an unknown group" 'c["templates"]["feature"] = ["infar"]'
+broken "extras written as a list"               'c["short_routes"]["content"]["extras"] = [["creative", "image"]]'
+broken "a short route without a core"           'del c["short_routes"]["content"]["core"]'
+broken "groups: a list"                         'c["groups"] = ["legal"]'
+broken "core: a string"                         'c["core"] = "analyst"'
+broken "a config that is a list"                'c = [c]'
+out=$(python3 "$T" "pay the invoice" --config triage-config.json 2>/dev/null)
+echo "$out" | grep -q '"forced"' && echo "$out" | grep -q '"legal"' && echo "PASS  the same rule as a [name, pattern] pair forces legal in" || { echo "FAIL  pair rule"; fail=1; }
+
+# the classifier's answer is the one JSON object in its output: not an object picked out of a list,
+# whatever else stands in that list, and not one of two
+answer() { # answer <label> <rules|llm> <text the classifier prints>
+  printf '%s' "$3" > "$TMP/answer.txt"
+  out=$(python3 "$T" "anything" --config triage-config.json --llm-cmd "cat $TMP/answer.txt" 2>/dev/null); code=$?
+  [ $code -eq 0 ] && echo "$out" | grep -q "\"source\": \"$2\"" && echo "PASS  $1 -> $2" || { echo "FAIL  $1 (got $code)"; fail=1; }
+}
+answer "an answer between other items of a list" rules '[0,{"template":"content"},0]'
+answer "an answer inside a list that is cut off" rules '[0,{"template":"content"},'
+answer "two answers"                             rules '{"template":"content"} {"template":"feature"}'
+answer "an answer that is cut off"               rules '{"template":"content"'
+answer "a template that is a list"               rules '{"template":["content"]}'
+answer "an answer in a code fence, with prose"   llm   'Here you go [1]:
+```json
+{"template": "content", "extra_groups": []}
+```
+Done.'
+
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

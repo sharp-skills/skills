@@ -1,6 +1,8 @@
 #!/bin/sh
 # Self-test for two-layer-critic: tier routing + review-output policy.
 cd "$(dirname "$0")" || exit 2
+TMP=$(mktemp -d) || exit 2   # every temporary file of this self-test lives here
+trap 'rm -rf "$TMP"' EXIT
 C=../scripts/critic_policy.py
 fail=0
 
@@ -22,6 +24,14 @@ echo "$out" | grep -q "4 findings > cap 3" && echo "PASS  finding cap enforced" 
 echo "$out" | grep -q "verdict 'SCORE_74'" && echo "PASS  score-creep verdict rejected" || { echo "FAIL  verdict"; fail=1; }
 echo "$out" | grep -q "missing/empty 'fix_direction'" && echo "PASS  unstructured finding rejected" || { echo "FAIL  structure"; fail=1; }
 echo "$out" | grep -q "severity 'NIT'" && echo "PASS  unknown severity rejected" || { echo "FAIL  severity"; fail=1; }
+
+# a policy setting of the wrong type is bad input (2), whatever the review says
+for setting in '"max_findings": 1e999' '"max_findings": "3"' '"max_findings": 2.5' '"max_findings": true' \
+               '"verdicts": "PASS"' '"severities": 5' '"required_finding_fields": "fix_direction"'; do
+  printf '{%s}' "$setting" > "$TMP/policy.json"
+  python3 "$C" validate review.bad.json --policy "$TMP/policy.json" >/dev/null 2>&1; code=$?
+  [ $code -eq 2 ] && echo "PASS  policy with $setting -> exit 2" || { echo "FAIL  policy with $setting (got $code, want 2)"; fail=1; }
+done
 
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

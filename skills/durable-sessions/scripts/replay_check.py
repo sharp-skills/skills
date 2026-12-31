@@ -87,14 +87,18 @@ def check(rec, line_no, strict):
     # 3. Retries must be bounded, and must not already have overrun.
     if rec.get("retryable") is True:
         cap = rec.get("max_attempts")
-        if not isinstance(cap, int) or cap < 1:
+        if not isinstance(cap, int) or isinstance(cap, bool) or cap < 1:
             out.append(
                 f"{where}: retryable action without a finite max_attempts — "
                 f"an unbounded retry loop burns budget and never asks the human"
             )
         else:
             attempts = rec.get("attempts")
-            if isinstance(attempts, int) and attempts > cap:
+            if attempts is not None and (not isinstance(attempts, int) or isinstance(attempts, bool) or attempts < 0):
+                out.append(      # text or a fraction cannot be compared with the cap: say so, do not skip it
+                    f"{where}: attempts must be a whole number, got {str(attempts)[:40]!r}"
+                )
+            elif attempts is not None and attempts > cap:
                 out.append(
                     f"{where}: attempts {attempts} exceeds max_attempts {cap}"
                 )
@@ -109,7 +113,7 @@ def check(rec, line_no, strict):
         if not rec.get("cache_key"):
             out.append(f"{where}: cacheable action without a cache_key")
         ttl = rec.get("ttl_s")
-        if not isinstance(ttl, int) or ttl <= 0:
+        if not isinstance(ttl, int) or isinstance(ttl, bool) or ttl <= 0:
             out.append(
                 f"{where}: cacheable action without a positive ttl_s — a cache "
                 f"entry that never expires is a stale answer waiting to happen"

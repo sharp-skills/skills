@@ -87,5 +87,38 @@ hook() { printf '%s' "$1" | python3 "$G" hook --config "$2"; }
 says 0 "damaged part"   "the hook warns about a pattern that is not valid"   hook '{"tool_name":"Bash","tool_input":{"command":"ls"}}' "$TMP/bad-regex.json"
 says 0 "damaged part"   "the hook warns about no_touch: false"               hook '{"tool_name":"Edit","tool_input":{"file_path":"src/main.py"}}' "$TMP/no-touch-false.json"
 
+# every rule is checked for type before use: a rule of the wrong type is named, never turned into text
+# that matches nothing, and a rule that matches does not hide a damaged one after it
+READ='{"tool_name":"Read","tool_input":{"file_path":".env"}}'
+printf '%s' '{"secret_globs":[null]}' > "$TMP/null-glob.json"
+printf '%s' '{"secret_globs":[".env",7]}' > "$TMP/number-glob.json"
+printf '%s' '{"secret_cmd_patterns":["printenv","("]}' > "$TMP/bad-after-match.json"
+printf '%s' '{"secret_cmd_patterns":[["printenv"]]}' > "$TMP/list-pattern.json"
+printf '%s' '{"drift_files":["/foo"]}' > "$TMP/drift-absolute.json"
+printf '%s' '{"drift_files":[5]}' > "$TMP/drift-number.json"
+printf '%s' '{"drift_files":["**x"]}' > "$TMP/drift-odd.json"
+says 2 "damaged rules"  "a secret glob that is null is reported, not read as text"   python3 "$G" secret-read .env --config "$TMP/null-glob.json"
+says 0 "damaged part"   "the hook warns about a secret glob that is null"            hook "$READ" "$TMP/null-glob.json"
+says 2 "BLOCKED"        "a healthy glob still blocks next to a damaged one"          hook "$READ" "$TMP/number-glob.json"
+says 2 "damaged part"   "... and the hook names the damaged one in the same answer"  hook "$READ" "$TMP/number-glob.json"
+says 2 "BLOCKED"        "a pattern that matches still blocks"                        python3 "$G" secret-cmd "printenv" --config "$TMP/bad-after-match.json"
+says 2 "damaged rules"  "... and the damaged pattern after it is reported"           python3 "$G" secret-cmd "printenv" --config "$TMP/bad-after-match.json"
+says 2 "damaged part"   "the hook reports it too"                                    hook '{"tool_name":"Bash","tool_input":{"command":"printenv"}}' "$TMP/bad-after-match.json"
+says 2 "damaged rules"  "a pattern that is a list is reported"                       python3 "$G" secret-cmd "ls" --config "$TMP/list-pattern.json"
+says 2 "damaged rules"  "a damaged rule in another list is reported as well"         python3 "$G" no-touch src/main.py --config "$TMP/null-glob.json"
+for c in drift-absolute drift-number drift-odd; do
+  says 2 "ERROR"        "drift-snapshot refuses a pattern it cannot use: $c"         python3 "$G" drift-snapshot --config "$TMP/$c.json" --lock "$TMP/never.lock.json"
+done
+[ ! -e "$TMP/never.lock.json" ] && echo "PASS  ... and writes no lock" || { echo "FAIL  a lock was written from damaged patterns"; fail=1; }
+printf '%s' '[]' > "$TMP/list.lock.json"
+printf '%s' '{"demo/config/app.json":5}' > "$TMP/number.lock.json"
+printf '%s' '{}' > "$TMP/empty.lock.json"
+for c in list number empty; do
+  says 2 "not a lock"   "drift-check refuses a lock that is not one: $c"             python3 "$G" drift-check --config zones.json --lock "$TMP/$c.lock.json"
+done
+# a tool call whose fields have the wrong type: the hook says so and still fails open
+says 0 "damaged part"   "the hook warns about a file_path that is not a string"      hook '{"tool_name":"Read","tool_input":{"file_path":[".env"]}}' zones.json
+says 0 "damaged part"   "the hook warns about a tool call that is not an object"     hook '[1]' zones.json
+
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail
