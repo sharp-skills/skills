@@ -67,5 +67,25 @@ out=$(printf '%s' "$EDIT" | python3 "$G" hook --config "$TMP/bad-value.json" 2>&
 expect 2 "direct command fails closed on unreadable config" python3 "$G" no-touch src/main.py --config "$TMP/unreadable.json"
 expect 2 "direct command fails closed on damaged config"    python3 "$G" no-touch src/main.py --config "$TMP/bad-value.json"
 
+# a rule that cannot be read: a direct command says so and exits 2, but a block by a healthy rule stands;
+# the hook warns and goes on
+printf '%s' '{"secret_cmd_patterns":["x{999999999999}","printenv"]}' > "$TMP/overflow.json"
+printf '%s' '{"secret_cmd_patterns":["("]}' > "$TMP/bad-regex.json"
+printf '%s' '{"no_touch":false}' > "$TMP/no-touch-false.json"
+printf '%s' '{"no_touch":[{"pth":"config/registry.json"}]}' > "$TMP/no-path.json"
+says() { want=$1; text=$2; label=$3; shift 3
+  out=$("$@" 2>&1); got=$?
+  [ "$got" -eq "$want" ] && echo "$out" | grep -q "$text" && ! echo "$out" | grep -q Traceback \
+    && echo "PASS  $label -> exit $want" || { echo "FAIL  $label (want $want and \"$text\", got $got)"; fail=1; }
+}
+says 2 "BLOCKED"        "a healthy pattern after a damaged one still blocks" python3 "$G" secret-cmd "printenv" --config "$TMP/overflow.json"
+says 2 "damaged rules"  "a pattern that overflows is reported"               python3 "$G" secret-cmd "ls" --config "$TMP/overflow.json"
+says 2 "damaged rules"  "a pattern that is not valid is reported"            python3 "$G" secret-cmd "ls" --config "$TMP/bad-regex.json"
+says 2 "not a list"     "no_touch: false is reported"                        python3 "$G" no-touch src/main.py --config "$TMP/no-touch-false.json"
+says 2 "damaged rules"  "a no-touch rule without a path is reported"         python3 "$G" no-touch src/main.py --config "$TMP/no-path.json"
+hook() { printf '%s' "$1" | python3 "$G" hook --config "$2"; }
+says 0 "damaged part"   "the hook warns about a pattern that is not valid"   hook '{"tool_name":"Bash","tool_input":{"command":"ls"}}' "$TMP/bad-regex.json"
+says 0 "damaged part"   "the hook warns about no_touch: false"               hook '{"tool_name":"Edit","tool_input":{"file_path":"src/main.py"}}' "$TMP/no-touch-false.json"
+
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

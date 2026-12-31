@@ -35,5 +35,12 @@ python3 "$C" --schema "$TMP"/tcv_tools.json --calls calls.good.jsonl >/dev/null 
 [ $? -eq 0 ] && echo "PASS  extracted schema validates real calls -> exit 0" || { echo "FAIL  extracted validate"; fail=1; }
 rm -f "$TMP"/tcv_tools.json
 
+# a destructive pattern that cannot be read is bad input (2), not a violation (1), even if no call reaches it
+for p in '["("]' '["x{999999999999}"]' '[5]' 'false'; do
+  printf '{"tools":{"read_file":{"required":["path"]},"write_file":{},"bash":{},"http_get":{},"unused":{"destructive_patterns":%s}}}' "$p" > "$TMP/bad-pattern.json"
+  out=$(python3 "$C" --schema "$TMP/bad-pattern.json" --calls calls.good.jsonl 2>&1); code=$?
+  [ $code -eq 2 ] && echo "$out" | grep -q "destructive" && echo "PASS  destructive_patterns $p -> exit 2" || { echo "FAIL  destructive_patterns $p (got $code)"; fail=1; }
+done
+
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

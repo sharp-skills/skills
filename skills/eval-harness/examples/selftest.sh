@@ -67,5 +67,11 @@ python3 "$G" --output grounding/output.good.json --context grounding/context.jso
 python3 "$G" --output grounding/output.bad.json --context grounding/context.json --entailment-cmd "python3 fake_entailer.py" >/dev/null 2>&1
 [ $? -eq 1 ] && echo "PASS  structural gate still fires under entailment layer -> exit 1" || { echo "FAIL  structural gate under entailment"; fail=1; }
 
+# an answer inside a list is not the object that was asked for: both seams treat it as no answer
+out=$(python3 "$E" --traces-dir traces demo-run-001 --judge-cmd "python3 -c 'print(\"[{\\\"label\\\": \\\"warn\\\"}]\")'" 2>&1); code=$?
+[ $code -eq 0 ] && ! echo "$out" | grep -q '"label": "warn"' && echo "PASS  a judge verdict inside a list is not used" || { echo "FAIL  list taken for a judge verdict (got $code)"; fail=1; }
+out=$(python3 "$G" --output grounding/output.good.json --context grounding/context.json --entailment-cmd "python3 -c 'print(\"[{\\\"entails\\\": \\\"no\\\"}]\")'" 2>&1); code=$?
+[ $code -eq 0 ] && echo "$out" | grep -q "control arm" && echo "PASS  an entailment verdict inside a list is not used" || { echo "FAIL  list taken for an entailment verdict (got $code)"; fail=1; }
+
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

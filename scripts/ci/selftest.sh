@@ -134,6 +134,25 @@ if [ "$MODE" != semgrep ]; then
   printf 'G=$(mktemp) || exit 2\nprintf "{}" >"$G"\npython3 ../scripts/crash.py "$G"; code=$?\nrm -f "$G"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
   want 1 "demo/crash.py: .* in temporary file" "a script that crashes only on a damaged temporary file" fuzz "$R"
 
+  R=$T/seekonly; skill "$R" demo
+  script "$R" demo seek.py 'import sys; sys.stdin.seek(0, 2); print("ok")'
+  printf 'printf hello >f.txt\npython3 ../scripts/seek.py <f.txt\n' >>"$R/skills/demo/examples/selftest.sh"
+  want 2 "demo/scripts/seek.py: it reads no file and no standard input" "standard input that is only repositioned, never read" fuzz "$R"
+
+  R=$T/envfile; skill "$R" demo
+  script "$R" demo crash.py 'import json, os; json.load(open(os.environ["CONF"], "rb"))'
+  printf 'G=$(mktemp) || exit 2\nprintf "{}" >"$G"\nCONF=$G python3 ../scripts/crash.py; code=$?\nrm -f "$G"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
+  want 1 "demo/crash.py: .* in temporary file" "a temporary file named only in a variable" fuzz "$R"
+
+  R=$T/unset; skill "$R" demo
+  script "$R" demo unset.py 'import json, os, sys; f = open(sys.argv[1], "rb").read(); "FUZZ_TEST_VAR" in os.environ or json.loads(f)'
+  echo 'env -u FUZZ_TEST_VAR python3 ../scripts/unset.py good.json' >>"$R/skills/demo/examples/selftest.sh"
+  want 1 "demo/unset.py: .*Error" "a crash only in a call with a variable removed" env FUZZ_TEST_VAR=1 python3 "$HERE/fuzz_skills.py" --root "$R" --rounds 30
+
+  R=$T/isolated; skill "$R" demo
+  echo 'python3 -I ../scripts/reader.py good.json' >>"$R/skills/demo/examples/selftest.sh"
+  want 2 "NOT RECORDED  skills/demo: .*-I ../scripts/reader.py good.json" "a call with python3 -I is reported, not passed over" fuzz "$R"
+
   # --- silent pass: judged by parsing the damaged input, not by words in the output ---
   R=$T/silent; skill "$R" demo
   script "$R" demo swallow.py 'import json, sys
@@ -184,6 +203,9 @@ if [ "$MODE" != fuzz ]; then
     R=$T/sg-nogit; mkdir "$R"; printf 'print(1)\n' >"$R/a.py"
     RB=$T/sg-ruby; repo "$RB"; echo 'puts 1' >"$RB/check.rb"; git -C "$RB" add -A
     want 2 "  check.rb" "a language the rules do not cover" sh "$HERE/semgrep_check.sh" "$RB"
+
+    RL=$T/sg-license; repo "$RL"; echo 'terms' >"$RL/LICENSE"; echo 'puts 1' >"$RL/run.LICENSE"; git -C "$RL" add -A
+    want 2 "  run.LICENSE" "a file whose name only ends in LICENSE" sh "$HERE/semgrep_check.sh" "$RL"
 
     want 2 "Not a git checkout" "a folder that is not a git checkout" env GIT_CEILING_DIRECTORIES="$T" sh "$HERE/semgrep_check.sh" "$R"
 

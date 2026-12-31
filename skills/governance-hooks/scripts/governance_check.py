@@ -89,9 +89,9 @@ def norm(path: str, root: Path) -> str:
 def match_zone(rel: str, zones: list) -> dict | None:
     base = rel.rsplit("/", 1)[-1]
     for zone in zones:
-        pattern = str(zone.get("path", ""))
-        if not pattern:
-            continue
+        pattern = zone.get("path")
+        if not isinstance(pattern, str) or not pattern:
+            raise ValueError("a no-touch rule has no 'path'")
         if fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(base, pattern) \
                 or fnmatch.fnmatch(rel, pattern.rstrip("/") + "/*"):
             return zone
@@ -99,7 +99,7 @@ def match_zone(rel: str, zones: list) -> dict | None:
 
 
 def check_no_touch(path: str, cfg: dict, root: Path) -> str | None:
-    zone = match_zone(norm(path, root), cfg.get("no_touch") or [])
+    zone = match_zone(norm(path, root), cfg["no_touch"])
     if zone:
         reason = zone.get("reason", "protected")
         return (f"BLOCKED no-touch zone: '{zone['path']}' ({reason}). "
@@ -111,7 +111,7 @@ def check_no_touch(path: str, cfg: dict, root: Path) -> str | None:
 def check_secret_read(path: str, cfg: dict, root: Path) -> str | None:
     rel = norm(path, root)
     base = rel.rsplit("/", 1)[-1].lower()
-    for pattern in cfg.get("secret_globs") or []:
+    for pattern in cfg["secret_globs"]:
         if fnmatch.fnmatch(rel.lower(), str(pattern).lower()) or \
                 fnmatch.fnmatch(base, str(pattern).lower()):
             return (f"BLOCKED secret read: '{rel}' matches '{pattern}'. "
@@ -122,13 +122,33 @@ def check_secret_read(path: str, cfg: dict, root: Path) -> str | None:
 
 
 def check_secret_cmd(cmd: str, cfg: dict) -> str | None:
-    for pattern in cfg.get("secret_cmd_patterns") or []:
+    for pattern in cfg["secret_cmd_patterns"]:
+        if re.search(pattern, cmd):
+            return (f"BLOCKED secret-exposing command (matches /{pattern}/). "
+                    f"Command output would put secret values into the log.")
+    return None
+
+
+def rule_list(cfg: dict, key: str, errors: list[str]) -> list:
+    """The rules under `key`. Anything but a list (false and null too) is reported, never read as "no rules"."""
+    found = cfg.get(key)
+    if isinstance(found, list):
+        return found
+    errors.append(f"{key} is not a list")
+    return []
+
+
+def judge(cfg: dict, key: str, check, errors: list[str]) -> str | None:
+    """Try every rule under `key` on its own and return the first reason to block. A damaged rule is added
+    to `errors` and skipped, so it can never cancel a block that another rule calls for."""
+    for number, rule in enumerate(rule_list(cfg, key, errors), 1):
         try:
-            if re.search(pattern, cmd):
-                return (f"BLOCKED secret-exposing command (matches /{pattern}/). "
-                        f"Command output would put secret values into the log.")
-        except re.error:
-            continue  # bad user pattern must not wedge the hook
+            reason = check({key: [rule]})
+        except Exception as exc:
+            errors.append(f"{key} rule {number}: {type(exc).__name__}")
+            continue
+        if reason:
+            return reason
     return None
 
 
@@ -182,26 +202,8 @@ def drift_check(cfg: dict, root: Path, lock_path: str) -> int:
 def hook_decision(data: dict, cfg: dict, root: Path) -> tuple[list[str], list[str]]:
     """Return (reasons to block, errors). Every rule is judged on its own, so a damaged rule or setting
     is reported and skipped and can never cancel a block that another rule calls for."""
-    blocks: list[str] = []
+    blocks: list[str | None] = []
     errors: list[str] = []
-
-    def values(key: str) -> list:
-        found = cfg.get(key) or []
-        if isinstance(found, list):
-            return found
-        errors.append(f"{key} is not a list")
-        return []
-
-    def judge(key: str, check) -> None:
-        for number, rule in enumerate(values(key), 1):
-            try:
-                reason = check({key: [rule]})
-            except Exception as exc:
-                errors.append(f"{key} rule {number}: {type(exc).__name__}")
-                continue
-            if reason:
-                blocks.append(reason)
-                return
 
     try:
         if override_active(cfg):
@@ -211,14 +213,15 @@ def hook_decision(data: dict, cfg: dict, root: Path) -> tuple[list[str], list[st
     tool = data.get("tool_name", "")
     ti = data.get("tool_input") or {}
     target = ti.get("file_path") or ti.get("notebook_path") or ""
-    writes, reads, shells = (tool in values(k) for k in ("write_tools", "read_tools", "shell_tools"))
+    writes, reads, shells = (tool in rule_list(cfg, k, errors) for k in ("write_tools", "read_tools", "shell_tools"))
     if writes and target:
-        judge("no_touch", lambda one: check_no_touch(target, one, root))
+        blocks.append(judge(cfg, "no_touch", lambda one: check_no_touch(target, one, root), errors))
     if (writes or reads) and target:
-        judge("secret_globs", lambda one: check_secret_read(target, one, root))
+        blocks.append(judge(cfg, "secret_globs", lambda one: check_secret_read(target, one, root), errors))
     if shells:
-        judge("secret_cmd_patterns", lambda one: check_secret_cmd(str(ti.get("command", "")), one))
-    return blocks, errors
+        command = str(ti.get("command", ""))
+        blocks.append(judge(cfg, "secret_cmd_patterns", lambda one: check_secret_cmd(command, one), errors))
+    return [b for b in blocks if b], errors
 
 
 def run_hook(cfg: dict, root: Path) -> int:
@@ -262,14 +265,18 @@ def main() -> int:
     if override_active(cfg):
         print("override active: allowed")
         return 0
+    errors: list[str] = []
     if args.command == "no-touch":
-        msg = check_no_touch(args.target, cfg, root)
+        msg = judge(cfg, "no_touch", lambda one: check_no_touch(args.target, one, root), errors)
     elif args.command == "secret-read":
-        msg = check_secret_read(args.target, cfg, root)
+        msg = judge(cfg, "secret_globs", lambda one: check_secret_read(args.target, one, root), errors)
     else:
-        msg = check_secret_cmd(args.target, cfg)
+        msg = judge(cfg, "secret_cmd_patterns", lambda one: check_secret_cmd(args.target, one), errors)
     if msg:
         print(msg, file=sys.stderr)
+    if errors:      # unlike `hook`, a direct command does not say "allowed" on rules it could not read
+        print(f"ERROR: damaged rules in the config: {'; '.join(errors)}", file=sys.stderr)
+    if msg or errors:
         return 2
     print("allowed")
     return 0
@@ -278,7 +285,7 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
         # For the direct commands a damaged config ends like an unreadable one (exit 2, loud).
         # `hook` never gets here: load_config exits 2 by itself, run_hook turns later errors into exit 0.
         print(f"ERROR: bad config or input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)

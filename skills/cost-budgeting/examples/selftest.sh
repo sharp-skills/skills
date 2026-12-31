@@ -1,6 +1,8 @@
 #!/bin/sh
 # Self-test for cost-budgeting: healthy pass, named overruns, coverage gap.
 cd "$(dirname "$0")" || exit 2
+TMP=$(mktemp -d) || exit 2   # every temporary file of this self-test lives here
+trap 'rm -rf "$TMP"' EXIT
 C=../scripts/budget_check.py
 fail=0
 
@@ -25,6 +27,13 @@ rm -f budgets.nocover.json
 
 python3 "$C" --traces-dir traces no-such-run --budgets budgets.json >/dev/null 2>&1
 [ $? -eq 2 ] && echo "PASS  missing trace fails loudly -> exit 2" || { echo "FAIL  input error"; fail=1; }
+
+# a token count that is not a finite number is bad input (2), not an overrun (1)
+for n in 1e999 -1e999 NaN; do
+  printf '{"agent":"analyst","input_tokens":%s,"output_tokens":1}\n' "$n" > "$TMP/odd.jsonl"
+  out=$(python3 "$C" "$TMP/odd.jsonl" --budgets budgets.json 2>&1); code=$?
+  [ $code -eq 2 ] && echo "$out" | grep -q "not a finite number" && echo "PASS  token count $n -> exit 2" || { echo "FAIL  token count $n (got $code)"; fail=1; }
+done
 
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

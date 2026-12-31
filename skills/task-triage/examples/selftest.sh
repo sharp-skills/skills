@@ -1,6 +1,8 @@
 #!/bin/sh
 # Self-test for task-triage: routing, force rules, safe default, anti-stall.
 cd "$(dirname "$0")" || exit 2
+TMP=$(mktemp -d) || exit 2   # every temporary file of this self-test lives here
+trap 'rm -rf "$TMP"' EXIT
 T=../scripts/triage.py
 fail=0
 
@@ -34,6 +36,24 @@ out=$(python3 "$T" "anything" --config triage-config.json --llm-cmd "python3 fak
 [ $code -eq 0 ] && echo "$out" | grep -q '"source": "rules"' && echo "PASS  malformed classifier answer fails soft to rules -> exit 0" || { echo "FAIL  malformed classifier (got $code)"; fail=1; }
 out=$(python3 "$T" "anything" --config triage-config.json --llm-cmd "python3 fake_classifier_malformed.py 0" 2>/dev/null); code=$?
 [ $code -eq 0 ] && echo "$out" | grep -q '"source": "rules"' && echo "PASS  zero is not taken for an empty list -> exit 0" || { echo "FAIL  zero taken for a list (got $code)"; fail=1; }
+
+out=$(python3 "$T" "anything" --config triage-config.json --llm-cmd "python3 -c 'print(\"[{\\\"template\\\": \\\"content\\\"}]\")'" 2>/dev/null); code=$?
+[ $code -eq 0 ] && echo "$out" | grep -q '"source": "rules"' && echo "PASS  a classifier answer inside a list fails soft to rules" || { echo "FAIL  list taken for an answer (got $code)"; fail=1; }
+out=$(python3 "$T" "anything" --config triage-config.json --llm-cmd "python3 -c 'print(\"{\\\"template\\\": \\\"content\\\"}\")'" 2>/dev/null); code=$?
+[ $code -eq 0 ] && echo "$out" | grep -q '"source": "llm"' && echo "PASS  the same answer without the list is used" || { echo "FAIL  plain answer (got $code)"; fail=1; }
+
+# a rule that cannot be read is a config error (exit 2), whichever route the goal takes: skipped in
+# silence, a damaged force rule would leave the legal group out
+broken() { # broken <label> <python statement changing c>
+  python3 -c 'import json, sys; c = json.load(open("triage-config.json", encoding="utf-8")); exec(sys.argv[1]); json.dump(c, open(sys.argv[2], "w"))' "$2" "$TMP/broken.json"
+  out=$(python3 "$T" "write a blog post" --config "$TMP/broken.json" 2>&1); code=$?
+  [ $code -eq 2 ] && ! echo "$out" | grep -q Traceback && echo "PASS  $1 -> exit 2" || { echo "FAIL  $1 (got $code)"; fail=1; }
+}
+broken "an extras pattern that is not valid"    'c["short_routes"]["content"]["extras"]["creative"] = "("'
+broken "an extras pattern that overflows"       'c["short_routes"]["content"]["extras"]["creative"] = "x{999999999999}"'
+broken "a force rule that is not valid"         'c["force_rules"][0][1] = "("'
+broken "force_rules: false"                     'c["force_rules"] = False'
+broken "a keyword pattern that is not valid"    'c["template_keywords"][-1][1] = "("'
 
 [ $fail -eq 0 ] && echo "SELFTEST OK" || echo "SELFTEST FAILED"
 exit $fail

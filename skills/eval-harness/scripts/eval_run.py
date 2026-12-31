@@ -302,6 +302,15 @@ def _judge_digest(events: list[dict[str, Any]], rubric: dict[str, Any]) -> dict[
     return {"events": rows}
 
 
+def object_span(text: str) -> tuple[int, int]:
+    """Where the JSON object in a model's answer starts and ends; (-1, -1) if there is none. Prose or a code
+    fence around it is fine. An object inside a list is not the answer that was asked for."""
+    a, b = text.find("{"), text.rfind("}")
+    if a == -1 or b < a or text[:a].rstrip().endswith("[") or text[b + 1:].lstrip().startswith("]"):
+        return -1, -1
+    return a, b
+
+
 def llm_judge(events: list[dict[str, Any]], rubric: dict[str, Any],
               cmd: str | None = None) -> Any:
     """Content-quality judging seam.
@@ -328,7 +337,7 @@ def llm_judge(events: list[dict[str, Any]], rubric: dict[str, Any],
     try:
         r = subprocess.run(shlex.split(cmd) + [prompt],
                            capture_output=True, text=True, timeout=120)
-        a, b = r.stdout.find("{"), r.stdout.rfind("}")
+        a, b = object_span(r.stdout)
         verdict = json.loads(r.stdout[a:b + 1]) if a != -1 and b != -1 else None
         return verdict if isinstance(verdict, dict) else None
     except Exception:
@@ -536,7 +545,7 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
         # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
         print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
         sys.exit(2)

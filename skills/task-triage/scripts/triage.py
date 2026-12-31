@@ -42,6 +42,15 @@ def load_json(path: str, what: str) -> dict:
         die(f"cannot read {what} {path}: {exc}")
 
 
+def object_span(text: str) -> tuple[int, int]:
+    """Where the JSON object in a model's answer starts and ends; (-1, -1) if there is none. Prose or a code
+    fence around it is fine. An object inside a list is not the answer that was asked for."""
+    a, b = text.find("{"), text.rfind("}")
+    if a == -1 or b < a or text[:a].rstrip().endswith("[") or text[b + 1:].lstrip().startswith("]"):
+        return -1, -1
+    return a, b
+
+
 def classify_external(goal: str, cmd: str, templates: dict) -> dict | None:
     """Ask an external classifier CLI; fail SOFT (None) on any problem."""
     prompt = (
@@ -52,7 +61,7 @@ def classify_external(goal: str, cmd: str, templates: dict) -> dict | None:
     try:
         r = subprocess.run(shlex.split(cmd) + [prompt],
                            capture_output=True, text=True, timeout=60)
-        a, b = r.stdout.find("{"), r.stdout.rfind("}")
+        a, b = object_span(r.stdout)
         if a != -1 and b != -1:
             d = json.loads(r.stdout[a:b + 1])
             extra = d.get("extra_groups", [])
@@ -63,14 +72,30 @@ def classify_external(goal: str, cmd: str, templates: dict) -> dict | None:
     return None
 
 
+def check_patterns(cfg: dict) -> None:
+    """Every rule must be readable before any is applied: a force rule that is skipped in silence
+    leaves a compliance group out of the crew."""
+    pairs = []
+    for key in ("template_keywords", "force_rules"):
+        rules = cfg.get(key, [])
+        if not isinstance(rules, list):
+            die(f"{key} must be a list of [name, pattern] pairs")
+        pairs += [(key, rule) for rule in rules]
+    for route, short in (cfg.get("short_routes") or {}).items():
+        pairs += [(f"short_routes.{route}.extras", rule) for rule in (short.get("extras") or {}).items()]
+    for where, rule in pairs:
+        try:
+            name, pattern = rule
+            re.compile(pattern)
+        except (re.error, OverflowError, TypeError, ValueError) as exc:
+            die(f"{where}: bad rule {str(rule)[:100]}: {exc}")
+
+
 def keyword_template(goal: str, cfg: dict) -> str:
     g = goal.lower()
     for template, pattern in cfg.get("template_keywords") or []:
-        try:
-            if re.search(pattern, g, re.IGNORECASE):
-                return template
-        except re.error:
-            continue
+        if re.search(pattern, g, re.IGNORECASE):
+            return template
     return str(cfg.get("default_template", ""))
 
 
@@ -79,6 +104,7 @@ def resolve(goal: str, cfg: dict, llm_cmd: str | None = None) -> dict:
     groups: dict = cfg.get("groups") or {}
     if not templates or "core" not in cfg:
         die("config needs 'core' (mandatory spine) and 'templates'")
+    check_patterns(cfg)
 
     llm = classify_external(goal, llm_cmd, templates) if llm_cmd else None
     template = (llm or {}).get("template") or keyword_template(goal, cfg)
@@ -102,13 +128,10 @@ def resolve(goal: str, cfg: dict, llm_cmd: str | None = None) -> dict:
         # Rule guards TRUMP the classifier: compliance groups cannot be
         # under-scoped by a cheap model's optimism.
         for grp, pattern in cfg.get("force_rules") or []:
-            try:
-                if re.search(pattern, goal, re.IGNORECASE) and grp in groups:
-                    if grp not in selected:
-                        forced.append(grp)
-                    selected.add(grp)
-            except re.error:
-                continue
+            if re.search(pattern, goal, re.IGNORECASE) and grp in groups:
+                if grp not in selected:
+                    forced.append(grp)
+                selected.add(grp)
         scope = set(cfg["core"])
         for grp in selected:
             scope |= set(groups.get(grp) or [])
@@ -181,7 +204,7 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
         # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
         print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
         sys.exit(2)

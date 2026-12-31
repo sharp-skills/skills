@@ -59,6 +59,19 @@ def load_json(path: str, what: str) -> dict:
     return doc
 
 
+def check_patterns(tools: dict) -> None:
+    """Every destructive pattern must be readable, even for a tool that no call uses today."""
+    for name, spec in tools.items():
+        patterns = spec.get("destructive_patterns", []) if isinstance(spec, dict) else None
+        if not isinstance(patterns, list):
+            die(f"tool {name!r}: the entry must be an object and 'destructive_patterns' a list")
+        for pattern in patterns:
+            try:
+                re.compile(pattern)
+            except (re.error, OverflowError, TypeError, ValueError) as exc:
+                die(f"tool {name!r}: bad destructive pattern {str(pattern)[:100]!r}: {exc}")
+
+
 def canon(tool: str, args: dict) -> str:
     """Order-independent identity of a call, for dedup."""
     return tool + "\x00" + json.dumps(args, sort_keys=True, ensure_ascii=False)
@@ -74,6 +87,7 @@ def main() -> int:
     tools = schema.get("tools")
     if not isinstance(tools, dict) or not tools:
         die("schema has no non-empty 'tools' object")
+    check_patterns(tools)
 
     try:
         lines = Path(args.calls).read_text(encoding="utf-8").splitlines()
@@ -121,7 +135,7 @@ def main() -> int:
         # 3. destructive without approval
         destructive = bool(spec.get("destructive"))
         hit = None
-        for pat in spec.get("destructive_patterns") or []:
+        for pat in spec.get("destructive_patterns", []):
             for v in cargs.values():
                 if isinstance(v, str) and re.search(pat, v, re.I):
                     destructive, hit = True, pat
@@ -156,7 +170,7 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
         # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
         print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
         sys.exit(2)

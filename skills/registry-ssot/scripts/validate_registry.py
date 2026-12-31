@@ -2,8 +2,8 @@
 """Validate a multi-agent registry JSON file for wiring consistency.
 
 Exit codes: 0 = no errors (warnings allowed), 1 = errors, or a registry that is
-missing, not JSON, or damaged so that the checks cannot run. An empty "agents"
-value of the wrong type (such as {}) is read as "no agents" and passes.
+missing, not JSON, or damaged so that the checks cannot run, which includes
+"agents" being left out or not a list. An empty list is a registry without agents and passes.
 """
 
 import argparse
@@ -21,7 +21,9 @@ def validate(registry_path):
     with open(registry_path) as f:
         data = json.load(f)
 
-    agents = data.get("agents", [])
+    agents = data.get("agents")
+    if not isinstance(agents, list):
+        raise ValueError("'agents' must be a list")
     terminal_events = set(data.get("terminal_events", []))
     entry_events = set(data.get("entry_events", []))
     bus_derives = data.get("bus_derives_from_registry", False)
@@ -201,7 +203,7 @@ EXAMPLES
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
         # One readable line instead of a traceback; exit 1 is this script's code for any error.
         print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
         sys.exit(1)

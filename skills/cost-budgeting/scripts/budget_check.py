@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import pathlib
 import sys
 
@@ -86,6 +87,8 @@ def tally(events: list[dict]) -> tuple[dict, int, int]:
         for key, field in (("input", "input_tokens"), ("output", "output_tokens")):
             v = ev.get(field)
             if isinstance(v, (int, float)) and not isinstance(v, bool):
+                if isinstance(v, float) and not math.isfinite(v):
+                    die(f"{agent}: {field} is not a finite number")
                 a[key] += int(v)
                 total_tokens += int(v)
         a["steps"] += 1
@@ -151,7 +154,7 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
         # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
         print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
         sys.exit(2)
