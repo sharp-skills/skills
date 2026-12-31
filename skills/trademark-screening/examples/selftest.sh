@@ -333,9 +333,9 @@ for raw in names:
         bad += 1
         print("%s: web search %s, store search %s" % (want, web, term))
     for r in rows:
-        if "own letters" in r["place"]:
+        if "own letters" in r["place"] and r["address"] != "-":
             host = r["address"].split("/domain/")[-1].rsplit(".com", 1)[0]
-            back = host.encode("ascii").decode("idna")
+            back = ".".join(p[4:].encode("ascii").decode("punycode") if p.startswith("xn--") else p for p in host.split("."))
             if unicodedata.normalize("NFC", back) != unicodedata.normalize("NFC", "".join(places.words_of(want)).lower()):
                 bad += 1
                 print("%s: domain looked up as %s" % (want, back))
@@ -657,7 +657,7 @@ expect 0 "      SKILL.md stays within 300 bytes of 2.4.0 (9,270)" test "$(wc -c 
 expect 0 "      step 1: every address on the plan" grep -q "every address it lists" "$K"
 expect 0 "      'none' names its limit" grep -q '"None" always names its limit' "$K"
 expect 0 "      the final check is the last step of a name check" grep -q "variants.py --verify <ledger> <draft>" "$K"
-expect 0 "      version 2.4.4" grep -q 'version: "2.4.4"' "$K"
+expect 0 "      version 2.4.5" grep -q 'version: "2.4.5"' "$K"
 expect 1 "      a famous mark is never Low because the goods differ: no unconditional Low left" \
   grep -rnE "(field|goods|business)[^.|]*[( ]Low([).]| [(]|; [^Hh])" "$K" "$ROOT/references" "$ROOT/assets" "$ROOT/scripts/places.py"
 expect 0 "      assess.md: the US law on famous marks, with its link" grep -q "uscode/text/15/1125" "$ROOT/references/assess.md"
@@ -681,6 +681,110 @@ expect 0 "      2: search.md repeats the consent rule" grep -q "needs no further
 expect 0 "      search.md records what 'none' looks like" grep -q 'Addresses and what "none" looks like' "$ROOT/references/search.md"
 expect 0 "      form: section 2 carries the count line" grep -q "none in the results read at M" "$F"
 expect 1 "fee figures are not attributed to the skill in the form" grep -qi "screening tool\|per the reference" "$F"
+
+echo "== 2.4.5: findings left by the reviews of 2.4.4"
+expect 0 "local, US and EU: the map" "$PY" "$S/variants.py" "Bright Harbour" --kind local --what cafe --countries us eu
+has "      in the US" "countrycodes=us"
+has "      and also without a country limit" "search?q=bright+harbour&format=jsonv2"
+"$PY" "$S/variants.py" "Bright Harbour" --kind local --what cafe --countries us eu > "$TMP/osm.txt"
+expect 0 "      both map searches are in the plan" count_is "$TMP/osm.txt" "nominatim" 2
+expect 0 "ß: both spellings of the domain" "$PY" "$S/variants.py" "Straße" --kind software --countries us
+has "      with ss" "/domain/strasse.com"
+has "      with ß" "/domain/xn--strae-oqa.com"
+has "the plan repeats the exception for confidential names" "called the name confidential"
+expect 0 "two Steam checks" "$PY" "$S/variants.py" "Bright Harbour" --kind media --countries uk us
+has "      one named for the UK" "Steam store GB"
+has "      one named for the US" "Steam store US"
+expect 0 "Madrid: goods the basic mark covers need only a new international application" grep -q "If the basic mark already covers them, file a new international application" "$ROOT/references/filing-eu-madrid.md"
+expect 0 "the same buyers alone do not make goods related" grep -q "the same buyers or shops alone do not make them related" "$ROOT/references/assess.md"
+expect 0 "UK: a false claim is an offence only with knowledge or reason to believe" grep -q "reason to believe" "$ROOT/references/filing-uk.md"
+"$PY" - "$S" "$TMP" <<'PYEOF245'
+import subprocess, sys
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import places
+tmp = sys.argv[2]
+kind, rows = places.plan("Bright Harbour", "software", "app", ["uk"])
+def led(change, extra=""):
+    out = []
+    for r in rows:
+        r = dict(r)
+        if r["outcome"] == "?":
+            r["outcome"], r["seen"] = "none", "read"
+        change(r)
+        out.append(r)
+    return places.ledger_text("bright harbour", kind, out, {"name": "Bright Harbour", "kind": "software", "what": "app",
+                                                              "countries": ["uk"], "stores": []}) + extra
+nc = "\n".join(places.nc_line(r) for r in rows if r["outcome"] != "?")
+def pair(tag, ledger, report):
+    open("%s/n-%s.txt" % (tmp, tag), "w", encoding="utf-8").write(ledger)
+    open("%s/n-%s.md" % (tmp, tag), "w", encoding="utf-8").write("# R\n\n" + report + "\n\n" + nc + "\n")
+same = lambda r: None
+found = lambda link: "found | a page | - | Bright Harbour, someone %s\n" % link
+pair("notools", led(same, "no tools | - | - | this session has no web search and no page fetch\n"), "")
+def twice(word):
+    def f(r):
+        if r["place"].startswith("web search, name + what"):
+            r["outcome"], r["seen"] = "not checked", word
+    return f
+pair("once", led(twice("timed out")), "")
+pair("twice", led(twice("timed out twice")), "")
+for tag, link, cited in (
+        ("wiki", "https://wiki.example/index.php?title=Bright_Harbour", None),
+        ("maps", "https://www.google.com/maps/search/Bright+Harbour", None),
+        ("comment", "https://a.example/bh", "<!-- https://a.example/bh -->"),
+        ("open-comment", "https://a.example/bh", "<!-- https://a.example/bh"),
+        ("apostrophe", "https://a.example/wiki/Harbour's_Edge", "https://a.example/wiki/Harbour"),
+        ("apostrophe-same", "https://a.example/wiki/Harbour's_Edge", None),
+        ("quoted", "https://a.example/bh", "'https://a.example/bh', and more"),
+        ("port", "https://a.example:8443/bh", "https://a.example/bh"),
+        ("port-usual", "https://a.example:443/bh", "https://a.example/bh"),
+        ("bang", "https://a.example/wiki/Harbour!", "https://a.example/wiki/Harbour"),
+        ("bang-same", "https://a.example/wiki/Harbour!", None),
+        ("bang-sentence", "https://a.example/bh", "Look at https://a.example/bh!"),
+        ("param", "https://a.example/p?ID=1", "https://a.example/p?id=1")):
+    pair(tag, led(same, found(link)), cited or link)
+deep = led(same).splitlines()
+deep[1] = "# args: " + "[" * 100000 + "]" * 100000
+open(tmp + "/n-deep.txt", "w").write("\n".join(deep) + "\n")
+head = "date_run,source,query_or_image,filters,total_results,results_opened,status,notes\n"
+open(tmp + "/l-cut.csv", "w").write(head + "2026-12-28,USPTO,a,,12,5,run,\n2026-12-28,USPTO,b,,100,1,cut off,page 1\n")
+open(tmp + "/l-web.csv", "w").write(head + "2026-12-28,web search,a,,12,5,run,\n")
+open(tmp + "/l-reg.csv", "w").write(head + "2026-12-28,UK IPO search,a,,12,5,run,\n")
+open(tmp + "/l-date.csv", "w").write(head + "2026-02-31junk,USPTO,a,,12,5,run,\n")
+open(tmp + "/l-day.csv", "w").write(head + "2026-02-31,USPTO,a,,12,5,run,\n")
+PYEOF245
+v() { expect "$1" "$2" "$PY" "$S/variants.py" --verify "$TMP/n-$3.txt" "$TMP/n-$3.md"; }
+v 1 "'no tools' next to 'none' lines is a contradiction" notools
+has "      says so" "which means they were read"
+v 1 "a web search that timed out once must be run again" once
+v 0 "      one that timed out twice is closed" twice
+v 0 "index.php?title= is a page" wiki
+v 1 "google.com/maps/search/ is a search, not a finding" maps
+has "      asks for the page" "has no link to the found page"
+v 1 "a link only inside an HTML comment is not in the report" comment
+v 1 "      nor inside one that is never closed" open-comment
+v 1 "links: cut at the apostrophe, it is another page" apostrophe
+v 0 "      whole, it is the same" apostrophe-same
+v 0 "      a closing quote is not part of the address" quoted
+v 1 "links: another port is another site" port
+v 0 "      the usual port is no difference" port-usual
+v 1 "links: a final ! belongs to the page name" bang
+v 0 "      whole, it is the same" bang-same
+v 0 "      a ! that ends the sentence is not part of the address" bang-sentence
+v 1 "links: ?ID= and ?id= differ" param
+expect 2 "a deeply nested ledger header is refused" "$PY" "$S/variants.py" --verify "$TMP/n-deep.txt"
+lacks "      without a traceback" "Traceback"
+expect 0 "log: a cut-off search" "$PY" "$S/variants.py" --check "$TMP/l-cut.csv"
+has "      stays out of the totals" "USPTO: 1 run, 12 results returned, 5 opened"
+expect 0 "log: only a web search ran" "$PY" "$S/variants.py" --check "$TMP/l-web.csv"
+has "      no register was searched" "No register was searched"
+expect 0 "log: a register search ran" "$PY" "$S/variants.py" --check "$TMP/l-reg.csv"
+lacks "      no such warning" "No register was searched"
+expect 1 "log: text after the date" "$PY" "$S/variants.py" --check "$TMP/l-date.csv"
+expect 1 "log: a day that does not exist" "$PY" "$S/variants.py" --check "$TMP/l-day.csv"
+expect 0 "log: a name such as =1+1" "$PY" "$S/variants.py" "=1+1" --countries uk --log "$TMP/l-formula.csv"
+expect 1 "      starts no cell as a formula" grep -qE '(^|,)"?[=+@-]' "$TMP/l-formula.csv"
+expect 0 "      and is still there as text" grep -q "'=1+1" "$TMP/l-formula.csv"
 
 echo
 echo "passed $pass, wrong $fail, skipped groups $skip"

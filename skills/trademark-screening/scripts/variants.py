@@ -24,6 +24,7 @@ search has BLANK counts, never 0.
 """
 import argparse
 import csv
+import datetime
 import os
 import re
 import sys
@@ -51,6 +52,27 @@ OFFICES = {
 }
 
 
+# The rows of a log that searched a trade mark register, not the web or a store.
+REGISTER_RE = re.compile(r"uspto|tmsearch|trade ?mark|uk ?ipo|euipo|tmview|wipo|global brand|madrid|intellectual property|"
+                         r"\b(ip office|ip australia|dpma|inpi|cipo|cnipa|jpo|boip|ukrpatent)\b", re.I)
+
+
+def is_date(text):
+    """A real calendar day written YYYY-MM-DD, and nothing after it."""
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+        return False
+    try:
+        datetime.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def cell(text):
+    """A CSV cell that a spreadsheet shows as text: one starting with = + - @ would be run as a formula."""
+    return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+
+
 def check_log(path):
     """Validate a filled-in query log. Returns (problems, summary_lines)."""
     num = lambda v: re.fullmatch(r"[0-9]{1,9}", v) is not None       # isdigit() also accepts signs int() cannot read
@@ -62,7 +84,7 @@ def check_log(path):
             any(not isinstance(r.get(c), str) for r in rows for c in COLUMNS):
         return ["%s: not a query log (needs the columns %s)" % (path, ", ".join(COLUMNS))], []
     problems, by_status, per_source = [], {}, {}
-    total = opened = 0
+    register_run = False
     for n, r in enumerate(rows, 2):
         st = (r["status"] or "").strip().lower()
         tot, op = (r["total_results"] or "").strip(), (r["results_opened"] or "").strip()
@@ -71,10 +93,11 @@ def check_log(path):
             problems.append("%s: status %r is not one of: %s" % (where, r["status"], ", ".join(STATUSES)))
             continue
         by_status[st] = by_status.get(st, 0) + 1
-        src = per_source.setdefault(r["source"], {"run": 0, "cut": 0, "other": 0, "total": 0, "opened": 0})
+        src = per_source.setdefault(r["source"], {"run": 0, "cut": 0, "other": 0, "total": 0, "opened": 0, "seen": 0})
+        register_run = register_run or (st == "run" and REGISTER_RE.search(r["source"]) is not None)
         if st in ("run", "cut off"):
             src["run" if st == "run" else "cut"] += 1
-            if not re.match(r"^\d{4}-\d{2}-\d{2}", (r["date_run"] or "").strip()):
+            if not is_date((r["date_run"] or "").strip()):
                 problems.append("%s: status %r needs date_run (YYYY-MM-DD)" % (where, st))
             if not num(tot):
                 problems.append("%s: status %r needs the result count seen on the page in total_results; "
@@ -83,11 +106,11 @@ def check_log(path):
                 problems.append("%s: results_opened must be a number (0 if none were opened)" % where)
             elif int(op) > int(tot):
                 problems.append("%s: results_opened (%s) is more than total_results (%s)" % (where, op, tot))
-            else:
-                total += int(tot)
-                opened += int(op)
+            elif st == "run":
                 src["total"] += int(tot)
                 src["opened"] += int(op)
+            else:                   # not all of these results were read: they stay out of the totals
+                src["seen"] += int(tot)
         else:
             src["other"] += 1
             if tot or op:
@@ -104,11 +127,11 @@ def check_log(path):
                 name, v["run"], v["total"], v["opened"],
                 "; %d not completed" % v["other"] if v["other"] else "", cut))
         elif v["cut"]:
-            lines.append("%s: NOT CHECKED, no query was completed (%d results seen, %d opened%s)." % (
-                name, v["total"], v["opened"], cut))
+            lines.append("%s: NOT CHECKED, no query was completed (%d results shown by the cut-off searches%s)." % (
+                name, v["seen"], cut))
         else:
             lines.append("%s: NOT CHECKED (%d queries not run, failed or refused)." % (name, v["other"]))
-    if not by_status.get("run"):
+    if not register_run:
         lines.append("No register was searched. Title the report 'analysis only: no register searched'.")
     return problems, lines
 
@@ -276,6 +299,7 @@ def main():
     todo = [r for r in rows if r["outcome"] == "?"]
     print("\n1. FIRST: the exact name where such products live, in the person's own market (kind: %s)" % kind)
     print("   Asking for this check is the consent to look the name up: run all of it, ask nothing first.")
+    print("   ONE EXCEPTION: the person called the name confidential. Then ask before the first search.")
     print("   WEB SEARCHES: type each query exactly as printed (capitals and quotes kept, nothing added).")
     print("   ADDRESSES: open each with the PAGE-FETCH or BROWSER tool. NEVER curl, wget or a script: a sandboxed")
     print("   shell has no network, and its failure says nothing about the site. After each, fill its ledger line.")
@@ -344,7 +368,7 @@ def main():
                                         ("intl", "Madrid Monitor")) if c in countries]
         for v in plain:
             for src in ["web search", "app stores"] + registers:
-                wr.writerow(["", src, v, "", "", "", "not run", ""])
+                wr.writerow(["", src, cell(v), "", "", "", "not run", ""])
         path = write_new(path, buf.getvalue())
         print("wrote %s (every row starts as 'not run'; statuses: %s)" % (path, ", ".join(STATUSES)))
 

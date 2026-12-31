@@ -65,7 +65,7 @@ P = {
     "osm": ("OpenStreetMap places {CCL}",
             "https://nominatim.openstreetmap.org/search?q={s}{osmcc}&format=jsonv2&limit=10",
             "[] , or no place named so"),
-    "steam": ("Steam store", "https://store.steampowered.com/api/storesearch/?term={s}&cc={cc}&l=en",
+    "steam": ("Steam store {CCL}", "https://store.steampowered.com/api/storesearch/?term={s}&cc={cc}&l=en",
               "total 0, or no item so named"),
     "itch": ("itch.io creator page", "https://{j}.itch.io", "HTTP 404: no such creator page"),
     "podcast": ("Apple Podcasts {CCL}", "https://itunes.apple.com/search?term={s}&country={cc}&media=podcast&limit=10",
@@ -179,12 +179,19 @@ def latin(words):
 def idn(label):
     """A domain label in the form the registries store (xn--...), or None if it cannot be one or
     if the conversion would change the name (the codec folds some letters)."""
+    label = unicodedata.normalize("NFC", label.lower())
+    if "\u00df" in label or "\u03c2" in label:
+        # today's rules (IDNA 2008) keep these two letters; Python's codec still turns them into ss and sigma
+        if idn(label.replace("\u00df", "s").replace("\u03c2", "\u03c3")) is None:
+            return None
+        out = "xn--" + label.encode("punycode").decode("ascii")
+        return out if re.fullmatch(r"[a-z0-9-]{1,63}", out) else None
     try:
         out = label.encode("idna").decode("ascii")
         back = out.encode("ascii").decode("idna")
     except (UnicodeError, ValueError):
         return None
-    same = unicodedata.normalize("NFC", back) == unicodedata.normalize("NFC", label.lower())
+    same = unicodedata.normalize("NFC", back) == label
     return out if same and re.fullmatch(r"[a-z0-9-]{1,63}", out) else None
 
 
@@ -246,6 +253,7 @@ def stores_for(countries, stores=None):
     A store address always carries a real code: with no country, or only the EU or 'intl', a default is
     used and said, never a placeholder."""
     own = [{"uk": "gb", "us": "us"}[c] for c in countries if c in ("uk", "us")]
+    wide = [None] if not own or any(c in ("eu", "intl") for c in countries) else []      # the map without a country limit
     if stores:
         return list(stores), list(stores), None
     ccs, note = list(own), None
@@ -257,7 +265,7 @@ def stores_for(countries, stores=None):
         ccs = ["us"]
         note = ("no country store was named: the US one is used. "
                 "Pass --store with the two-letter codes of the person's markets (e.g. --store ca au)")
-    return ccs, own or [None], note
+    return ccs, own + wide, note
 
 
 def plan(name, kind=None, what="", countries=(), stores=None):
@@ -323,8 +331,9 @@ def plan(name, kind=None, what="", countries=(), stores=None):
             own = idn(joined)
             if own:
                 fill(key, host=own, tag=", in the name's own letters (%s)" % joined)
-            elif lat is None:
-                add(P[key][0], "-", "", "not checked", "the name cannot be written as a domain label")
+            else:
+                add(P[key][0] + ("" if lat is None else ", in the name's own letters (%s)" % joined), "-", "",
+                    "not checked", "the name cannot be written as a domain label")
 
     shown, alt = shown_forms(name)
     wnone = "no result bearing the exact name (say how many results were read)"
@@ -412,7 +421,8 @@ def ledger_text(name, kind, rows, args=None):
     return "\n".join(out) + "\n"
 
 
-URL_RE = re.compile(r"https?://[^\s|<>\"'`\]]+")
+# An apostrophe belongs to an address only inside its path (/wiki/Levi's), never in the site name or as a closing quote.
+URL_RE = re.compile(r"https?://[^\s|<>\"'`\]/]+(?:/(?:[^\s|<>\"'`\]]|'(?=\w))*)?")
 NONE_RE = re.compile(r"\b(no|none|nothing|not any|zero|not find|didn'?t find|couldn'?t find|unable to find)\b", re.I)
 SUBJ_RE = re.compile(r"\b(found|seen|exists?|turned up|c[ao]mes? up|identified|namesakes?|match(es)?|conflicts?|hits?|"
                      r"(this|that|the)( exact| same)? name|same name|exact name)\b", re.I)
@@ -428,23 +438,26 @@ LIMITERS = ("places read", "place read", "results read", "places checked", "plac
 LIMIT_RE = re.compile(r"\b\d+ (places|results|searches|sources)\b|" + "|".join(r"\b%s\b" % re.escape(w) for w in LIMITERS), re.I)
 
 
-SEARCH_KEYS = ("q", "term", "query", "search", "keywords", "search_query", "s", "k", "text", "title")
+SEARCH_KEYS = ("q", "term", "query", "search", "keywords", "search_query", "s", "k", "text")
 
 
 def address(u):
-    """An address taken apart: (site, path, the parameters that matter, the fragment if it names a
+    """An address taken apart: (site with any unusual port, path, the parameters that matter, the fragment if it names a
     thing). Two links are the same page only if all four are equal. The path keeps its capitals
-    (youtu.be/AbC is not youtu.be/abc); a fragment counts when it carries a value or a route
+    (youtu.be/AbC is not youtu.be/abc), and so do parameter names; a final "!" belongs to the address
+    (/wiki/Yahoo!); a fragment counts when it carries a value or a route
     (#caseNumber=..., #/package), not when it is a place on the page."""
     try:
-        p = urlsplit(u.strip().rstrip(".,;:!?)*"))
-        host = (p.hostname or "").lower()
+        p = urlsplit(u.strip().rstrip(".,;:?)*"))
+        host, port = (p.hostname or "").lower(), p.port
     except ValueError:
         return None
     if not host:
         return None
     host = host[4:] if host.startswith("www.") else host
-    query = tuple(sorted((k.lower(), v) for k, v in parse_qsl(p.query, keep_blank_values=True)
+    if port and port != {"http": 80, "https": 443}.get(p.scheme.lower()):
+        host += ":%d" % port
+    query = tuple(sorted((k, v) for k, v in parse_qsl(p.query, keep_blank_values=True)
                          if not TRACKING.match(k.lower())))
     frag = p.fragment if re.search(r"[=/]", p.fragment) and not p.fragment.startswith(":~:") else ""
     return host, p.path.rstrip("/"), query, frag
@@ -453,22 +466,26 @@ def address(u):
 def is_search(u):
     """True for an address that asks a question, not the page of one thing: a search parameter, or a
     path step 'search' together with parameters. A package or a site that is merely called 'search'
-    (registry.npmjs.org/search/latest, searchlight.com) is a page."""
+    (registry.npmjs.org/search/latest, searchlight.com) is a page. Google Maps keeps the question in the
+    path (/maps/search/<words>)."""
     a = address(u) if u.lower().startswith("http") else None
     if a is None:
         return True
     steps = [seg.split(".")[0].lower() for seg in a[1].split("/")]
+    if re.search(r"(^|\.)google\.[a-z.]+$", a[0]) and "/maps/search/" in a[1].lower() + "/":
+        return True
     return ("search" in steps and bool(a[2])) or any(
         k in SEARCH_KEYS or "search" in k or (k == "action" and ("search" in v.lower() or "query" in v.lower()))
-        for k, v in a[2])
+        for k, v in ((k.lower(), v) for k, v in a[2]))
 
 
 def report_addresses(report):
     """Every address in the report, taken apart, plus every bare domain name written in it."""
-    links = {address(u) for u in URL_RE.findall(report)}
+    urls = URL_RE.findall(report)
+    links = {address(u) for u in urls} | {address(u.rstrip(".,;:?)*!")) for u in urls}     # "!" may end the sentence
     links.discard(None)
     domains = {d.strip(".-").lower() for d in re.findall(r"(?<![\w@/.-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?![\w-])", report.lower())}
-    domains |= {a[0] for a in links}
+    domains |= {a[0].split(":")[0] for a in links}
     return links, {d[4:] if d.startswith("www.") else d for d in domains}
 
 
@@ -498,6 +515,9 @@ DENIED_RE = re.compile(
 SITE_REFUSED_RE = re.compile(
     r"for the person to open|\b(401|403|429|451)\b|robots|captcha|robot check|log[- ]?in\b|sign[- ]?in\b|"
     r"refus\w+ automated|site refus|access denied|consent (page|wall)|paywall|bot (check|protection)", re.I)
+# A search that was tried again and failed again is closed; one failure is not enough.
+TWICE_RE = re.compile(r"\b(timed out|time-?outs?|failed|errors?|no answer|did not (answer|load|respond))\b.{0,40}"
+                      r"\b(twice|two times|2 times|both times|again)\b", re.I)
 MAX_LEDGER = 2 * 1024 * 1024
 MAX_REPORT = 5 * 1024 * 1024
 
@@ -535,7 +555,7 @@ def planned_rows(header_args):
         countries = [c for c in a.get("countries") or [] if c in ("uk", "us", "eu", "intl")]
         stores = [c for c in a.get("stores") or [] if isinstance(c, str) and re.fullmatch(r"[a-z]{2}", c)][:5]
         return plan(name, kind, str(a.get("what") or "")[:200], countries, stores)[1]
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
 
 
@@ -552,6 +572,11 @@ def verify(ledger_path, report_path=None):
     no_tools = any(r["outcome"] == NO_TOOLS for r in rows)
     rows = [r for r in rows if r["outcome"] != NO_TOOLS]
     problems = []
+    read = [r for r in rows if r["outcome"] in ("found", "none")]
+    if no_tools and read:
+        problems.append("the ledger says '%s', yet %d place(s) are 'found' or 'none', which means they were read. Delete "
+                        "the '%s' line, or mark these 'not checked' if nothing was opened:\n%s"
+                        % (NO_TOOLS, len(read), NO_TOOLS, "\n".join("      ledger line %d (%s)" % (r["line"], r["place"]) for r in read)))
     have = {(r["place"], r["address"]) for r in rows}
     gone = [w for w in wanted if (w["place"], w["address"]) not in have]
     if gone:
@@ -587,7 +612,7 @@ def verify(ledger_path, report_path=None):
                         % (len(blank), "\n".join("      %s  %s" % (r["place"], r["address"]) for r in blank)))
     if not no_tools:
         web_undone = [r for r in rows if is_web(r) and r["outcome"] == "not checked"
-                      and not DENIED_RE.search(r["seen"]) and not SITE_REFUSED_RE.search(r["seen"])]
+                      and not TWICE_RE.search(r["seen"]) and not DENIED_RE.search(r["seen"]) and not SITE_REFUSED_RE.search(r["seen"])]
         if web_undone:
             problems.append("the web searches were not run, so nothing was looked for. Looking the name up is what the "
                             "person asked for: no further consent is needed. Run now with the web-search tool:\n%s\n"
@@ -595,7 +620,8 @@ def verify(ledger_path, report_path=None):
                             "name confidential, or a hook or permission denied the search, or the search service itself "
                             "refused (403, 429, robot check: do not retry), or there is no web-search "
                             "tool, write exactly that as the reason ('site refused: 403', 'the person declined: <their words>', 'denied by "
-                            "permission: <the message>', 'no web-search tool in this session'). Never write it if it "
+                            "permission: <the message>', 'no web-search tool in this session'). So does a search that failed, was run "
+                            "again and failed again ('timed out twice'). Never write it if it "
                             "did not happen.\n"
                             "      (only if this session has no web-search and no page-fetch tool at all, add the "
                             "ledger line: %s | - | - | this session has no web search and no page fetch)"
@@ -625,6 +651,7 @@ def verify(ledger_path, report_path=None):
         report = read_text(report_path, MAX_REPORT)
     except (OSError, UnicodeDecodeError) as e:
         return problems + ["cannot read the report %s (%s): save the draft answer to a file first" % (report_path, e)], tally
+    report = re.sub(r"<!--.*?(?:-->|\Z)", " ", report, flags=re.S)       # a comment is not seen by the reader
     low = re.sub(r"https?://(www\.)?", "", report.lower())
     links, domains = report_addresses(report)
     missing = [r for r in found if finding_links(r) and not _found_in(r, links, domains)]
@@ -644,8 +671,7 @@ def verify(ledger_path, report_path=None):
         problems.append("%d place(s) not checked are not named in the report. Paste these lines under 'Not checked':\n%s"
                         % (len(nc_missing), "\n".join("      " + nc_line(r) for r in nc_missing)))
     if found or nc:
-        text = re.sub(r"<!--.*?-->", " ", report, flags=re.S)
-        for line in text.splitlines():
+        for line in report.splitlines():
             if line.lstrip().startswith("|"):
                 continue
             for sent in re.split(r"(?<=[.!?])\s+", line):
