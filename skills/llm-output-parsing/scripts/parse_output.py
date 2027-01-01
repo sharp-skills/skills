@@ -34,18 +34,22 @@ Exit codes: 0 = every target extracted cleanly, 1 = not_found/ambiguous/invalid,
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
 
+import strict_read as S
+
 TRUE = {"yes", "true", "y", "1"}
 FALSE = {"no", "false", "n", "0"}
 
-
-def die(msg: str) -> "NoReturn":
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(2)
+# The spec is the caller's own file: closed, one form per kind of target. The model's output is free
+# text and is not declared: reading what it says is the job.
+BOUND = S.number()
+SPEC = S.record({"targets": S.list_of(S.one_of(
+    S.record({"name": S.line, "kind": S.choice("enum"), "values": S.list_of(S.line, 1)}),
+    S.record({"name": S.line, "kind": S.choice("number")}, {"min": BOUND, "max": BOUND}),
+    S.record({"name": S.line, "kind": S.choice("boolean")})), 1)})
 
 
 def labeled_value(text: str, name: str) -> "str | None":
@@ -112,17 +116,11 @@ def main() -> int:
     ap.add_argument("--output", required=True, help="raw model output text")
     args = ap.parse_args()
 
-    try:
-        spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read spec {args.spec}: {exc}")
-    targets = spec.get("targets") if isinstance(spec, dict) else None
-    if not isinstance(targets, list) or not targets:
-        die("spec has no non-empty 'targets' list")
+    targets = S.json_file(args.spec, SPEC)["targets"]
     try:
         data = Path(args.output).read_bytes()
     except OSError as exc:
-        die(f"cannot read output {args.output}: {exc}")
+        raise S.Damaged(f"{args.output}: cannot be read: {exc.strerror or exc}") from None
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -132,16 +130,13 @@ def main() -> int:
 
     problems: list[str] = []
     for t in targets:
-        name = t.get("name")
-        kind = t.get("kind")
+        name, kind = t["name"], t["kind"]
         if kind == "enum":
-            status, val = extract_enum(text, name, t.get("values") or [])
+            status, val = extract_enum(text, name, t["values"])
         elif kind == "number":
             status, val = extract_number(text, name, t.get("min"), t.get("max"))
-        elif kind == "boolean":
-            status, val = extract_bool(text, name)
         else:
-            die(f"target {name!r} has unknown kind {kind!r}")
+            status, val = extract_bool(text, name)
         if status == "ok":
             print(f"  {name} = {val!r}")
         else:
@@ -158,9 +153,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

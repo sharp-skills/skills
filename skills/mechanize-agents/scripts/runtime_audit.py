@@ -21,7 +21,9 @@ Manifest shape (handlers.json):
                     "defer_status": "ANALYST_REQUIRED"}}}
 
 Registry: agents map with `publishes` and optional `runtime` per agent
-(same format as the rest of this bundle).
+(same format as the rest of this bundle). Both files must hold the map under
+the key `agents` (or the one given with --agents-path); the manifest may hold
+nothing else, and a handler only the four keys shown above.
 
 Exit codes: 0 = contract holds, 1 = violations, 2 = bad input. Stdlib only.
 """
@@ -29,24 +31,26 @@ Exit codes: 0 = contract holds, 1 = violations, 2 = bad input. Stdlib only.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-from pathlib import Path
+
+import strict_read as S
+
+# The manifest is this skill's own file: closed. The registry belongs to the pipeline and may carry
+# anything else, but what the audit uses in it is checked.
+HANDLER = S.record(optional={"runtime": S.choice("code", "hybrid"), "module": S.path_glob,
+                             "events": S.list_of(S.line), "defer_status": S.line})
+REGISTRY_AGENT = S.record(optional={"publishes": S.list_of(S.line), "runtime": S.line}, open=True)
 
 
-def die(msg: str) -> "NoReturn":
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(2)
+def manifest_shape(key: str = "agents") -> S.Shape:
+    return S.record({key: S.mapping(HANDLER)})
 
 
-def load(path: str, what: str) -> dict:
-    try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read {what} {path}: {exc}")
-    if not isinstance(doc, dict):
-        die(f"{what} must be a JSON object: {path}")
-    return doc
+def registry_shape(key: str = "agents") -> S.Shape:
+    return S.record({key: S.mapping(REGISTRY_AGENT)}, open=True)
+
+
+MANIFEST, REGISTRY = manifest_shape(), registry_shape()
 
 
 def main() -> int:
@@ -56,22 +60,18 @@ def main() -> int:
     ap.add_argument("--agents-path", default="agents", help="key of the agents map in both files")
     args = ap.parse_args()
 
-    reg = load(args.registry, "registry")
-    man = load(args.manifest, "manifest")
-    reg_agents = reg.get(args.agents_path, reg)
-    man_agents = man.get(args.agents_path, man)
-    if not isinstance(reg_agents, dict) or not isinstance(man_agents, dict):
-        die("agents map did not resolve to an object in registry or manifest")
+    reg_agents = S.json_file(args.registry, registry_shape(args.agents_path))[args.agents_path]
+    man_agents = S.json_file(args.manifest, manifest_shape(args.agents_path))[args.agents_path]
 
     all_events: set[str] = set()
     for a in reg_agents.values():
-        all_events |= set(a.get("publishes") or [])
+        all_events |= set(a.get("publishes", []))
 
     violations: list[str] = []
 
     # 1. registry code/hybrid agents must have handlers
     for aid, entry in sorted(reg_agents.items()):
-        runtime = str(entry.get("runtime", "llm"))
+        runtime = entry.get("runtime", "llm")
         if runtime in ("code", "hybrid") and aid not in man_agents:
             violations.append(
                 f"{aid}: registry says runtime={runtime!r} but the manifest has "
@@ -86,11 +86,11 @@ def main() -> int:
                 f"know — fix the id or remove the handler (silent skips are "
                 f"how unguarded surface is born)")
             continue
-        allowed = set(entry.get("publishes") or [])
-        runtime = str(h.get("runtime", "code"))
+        allowed = set(entry.get("publishes", []))
+        runtime = h.get("runtime", "code")
 
         # 2. same events out
-        for ev in h.get("events") or []:
+        for ev in h.get("events", []):
             if ev not in allowed:
                 violations.append(
                     f"{aid}: handler may emit {ev!r} which is not in the "
@@ -100,7 +100,7 @@ def main() -> int:
         # 3. hybrid defer contract
         if runtime == "hybrid":
             defer = h.get("defer_status")
-            if not defer:
+            if defer is None:
                 violations.append(
                     f"{aid}: hybrid handler without defer_status — the code "
                     f"path has no declared way to hand ambiguity to the LLM")
@@ -122,9 +122,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

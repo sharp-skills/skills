@@ -15,8 +15,9 @@ Reads JSONL files from .context/traces/ by default. Override with:
   TRACES_DIR=<path> python scripts/trace_view.py ...
 
 Exit codes: 0 = rendered or listed; 1 = any error (no such trace or directory,
-an empty trace, a trace that cannot be read at all). A single malformed line is
-not an error: it is named on stderr and the rest of the trace is rendered.
+an empty trace). A line that is not a readable event (cut off, not JSON, not
+UTF-8, a field of the wrong type) is not an error: it is named on stderr and
+the rest of the trace is rendered. This is a viewer for people, not a gate.
 
 Event schema: references/event-schema.md
 """
@@ -24,10 +25,19 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import json
 import os
 import sys
 from pathlib import Path
+
+import strict_read as S
+
+# One line of a trace (references/event-schema.md). Other tools write it and may add fields; the
+# fields the timeline shows or adds up are checked, so that text is never counted as tokens.
+EVENT = S.record(optional={
+    "trace_id": S.line, "span": S.line, "step": S.whole(0), "kind": S.line, "ts": S.line, "agent": S.line,
+    "tool": S.nullable(S.line), "status": S.line, "input_tokens": S.whole(0), "output_tokens": S.whole(0),
+    "parent": S.nullable(S.line), "error": S.nullable(S.line),
+    "meta": S.nullable(S.record(optional={"goal": S.document}, open=True))}, open=True)
 
 DEFAULT_TRACES_SUBPATH = ".context/traces"
 
@@ -82,27 +92,26 @@ def find_traces_dir(override: str | None = None) -> Path:
 # I/O helpers
 # ---------------------------------------------------------------------------
 
-def load_trace(traces_dir: Path, trace_id: str) -> tuple[list[dict] | None, Path]:
-    """Return (events, path). events is None if the file does not exist."""
+def load_trace(traces_dir: Path, trace_id: str) -> tuple[list[dict] | None, Path, bool]:
+    """Return (events, path, whether the file holds any line). events is None if the file does not
+    exist. A line that is not a readable event is named on stderr and left out."""
     path = traces_dir / f"{trace_id}.jsonl"
     if not path.exists():
-        return None, path
+        return None, path, False
 
     events: list[dict] = []
-    with open(path, encoding="utf-8", errors="replace") as fh:
-        for lineno, raw in enumerate(fh, 1):
-            raw = raw.strip()
-            if not raw:
-                continue
-            try:
-                event = json.loads(raw)
-                if not isinstance(event, dict):
-                    raise ValueError("not a JSON object")
-            except (ValueError, RecursionError) as exc:
-                print(f"  [warn] line {lineno} malformed JSON: {exc}", file=sys.stderr)
-            else:
-                events.append(event)
-    return events, path
+    any_line = False
+    for lineno, raw in enumerate(path.read_bytes().split(b"\n"), 1):
+        if not raw.strip():
+            continue
+        any_line = True
+        try:
+            events.append(S.json_text(raw.decode("utf-8"), EVENT, f"line {lineno}"))
+        except UnicodeDecodeError:
+            print(f"  [warn] line {lineno} is not a readable event: not UTF-8 text", file=sys.stderr)
+        except S.Damaged as exc:
+            print(f"  [warn] line {lineno} is not a readable event: {str(exc)[len(f'line {lineno}: '):]}", file=sys.stderr)
+    return events, path, any_line
 
 
 def latest_trace_id(traces_dir: Path) -> str | None:
@@ -133,8 +142,7 @@ def cmd_list(traces_dir: Path) -> int:
     print("  " + "-" * (len(header) - 2))
     for f in files:
         stat = f.stat()
-        with open(f, encoding="utf-8") as fh:
-            lines = sum(1 for ln in fh if ln.strip())
+        lines = sum(1 for ln in f.read_bytes().split(b"\n") if ln.strip())      # counted, not read
         mtime = datetime.datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
         size = f"{stat.st_size:,}"
         print(f"  {f.stem:<42}  {lines:>6}  {size:>8}  {mtime}")
@@ -142,15 +150,18 @@ def cmd_list(traces_dir: Path) -> int:
 
 
 def cmd_render(trace_id: str, traces_dir: Path, verbose: bool = False) -> int:
-    events, path = load_trace(traces_dir, trace_id)
+    events, path, any_line = load_trace(traces_dir, trace_id)
 
     if events is None:
         print(f"Trace not found: {path}")
         print("Run with --list to see available traces.")
         return 1
 
-    if not events:
+    if not any_line:
         print(f"Trace {trace_id} exists but contains no events.")
+        return 1
+    if not events:
+        print(f"Trace {trace_id} holds no readable event; every line is named above.")
         return 1
 
     # --- Header ---
@@ -173,8 +184,8 @@ def cmd_render(trace_id: str, traces_dir: Path, verbose: bool = False) -> int:
         agent   = e.get("agent") or "?"
         tool    = e.get("tool") or ""
         status  = e.get("status") or ""
-        in_t    = int(e.get("input_tokens") or 0)
-        out_t   = int(e.get("output_tokens") or 0)
+        in_t    = e.get("input_tokens", 0)
+        out_t   = e.get("output_tokens", 0)
         span    = e.get("span") or ""
         parent  = e.get("parent") or ""
         error   = e.get("error")
@@ -281,9 +292,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # One readable line instead of a traceback; exit 1 is this script's code for any error.
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(1)
+    S.run(main, 1)      # exit 1 is this script's code for any error

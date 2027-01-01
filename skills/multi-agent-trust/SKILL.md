@@ -55,7 +55,7 @@ python3 .../trust_check.py --messages messages.jsonl
 
 ## Verification checklist
 
-- [ ] `sh examples/selftest.sh` passes (legitimate → 0; spoof, privileged-from-untrusted, data-as-orders, unknown channel → 1; missing file → 2).
+- [ ] `sh examples/selftest.sh` passes (legitimate → 0; spoof, privileged-from-untrusted, data-as-orders, unknown channel, a message that cannot be read → 1; missing file → 2).
 - [ ] Every message is tagged with the channel it arrived on, set by the system, not the sender.
 - [ ] Authority decisions read the channel tier; the claimed source is only compared to detect spoofing.
 - [ ] Privileged actions are refused from tier ≥ 3, always.

@@ -14,7 +14,8 @@ Pipeline:
      balanced {...}/[...] in surrounding prose.
   2. REPAIR  — apply only *safe, deterministic* fixes (strip trailing commas).
      Never guess values; repairing content is the model's job, not this check's.
-  3. PARSE   — json.loads the candidate.
+  3. PARSE   — read the candidate strictly (a key given twice, NaN, infinity
+     and a number too long to read are not usable JSON).
   4. VALIDATE— required fields present, types match, enums and numeric bounds
      hold.
 
@@ -26,7 +27,8 @@ Schema shape (out.schema.json): a JSON-Schema subset —
   {"required": ["action"],
    "properties": {"action": {"type": "string", "enum": ["approve", "reject"]},
                   "confidence": {"type": "number", "minimum": 0, "maximum": 100}}}
-Only these four keywords are applied. The schema is checked before the output is read: a type name
+Only these four keywords are applied; `title`, `description` and a top-level `"type": "object"` may
+stand beside them. The schema is checked before the output is read: any other keyword, a type name
 this check does not know, a bound that is not a finite number, or a schema with neither `required`
 nor `properties` is bad input (exit 2), because it would check nothing.
 
@@ -37,21 +39,25 @@ Stdlib only.
 from __future__ import annotations
 
 import argparse
-import json
-import math
 import re
 import sys
 from pathlib import Path
+
+import strict_read as S
 
 TYPES = {
     "string": str, "object": dict, "array": list, "boolean": bool, "null": type(None),
 }
 TYPE_NAMES = tuple(TYPES) + ("number", "integer")
 
-
-def die(msg: str) -> "NoReturn":
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(2)
+# The schema is the caller's own file: closed, and read whole before the output is looked at. A part
+# this check did not understand would otherwise be skipped, and the output would pass a check that
+# was never made. The model's output is not declared here: finding what is wrong with it is the job.
+BOUND = S.number()
+PROPERTY = S.record(optional={"type": S.choice(*TYPE_NAMES), "enum": S.list_of(S.anything), "minimum": BOUND,
+                              "maximum": BOUND, "description": S.document})
+SCHEMA = S.record(optional={"required": S.list_of(S.line), "properties": S.mapping(PROPERTY), "type": S.choice("object"),
+                            "title": S.document, "description": S.document})
 
 
 def extract(raw: str) -> "str | None":
@@ -93,53 +99,25 @@ def type_ok(value, jtype: str) -> bool:
     return isinstance(value, TYPES[jtype])
 
 
-def check_schema(schema) -> None:
-    """The schema is the caller's input: read all of it before the output, and refuse (exit 2) whatever
-    this check cannot apply. A part it did not understand would otherwise be skipped, and the output
-    would pass a check that was never made."""
-    if not isinstance(schema, dict):
-        die("schema must be a JSON object")
-    required, props = schema.get("required", []), schema.get("properties", {})
-    if not isinstance(required, list) or not all(isinstance(r, str) for r in required):
-        die("schema: 'required' must be a list of field names")
-    if not isinstance(props, dict):
-        die("schema: 'properties' must be an object")
-    if not required and not props:
-        die("schema: no 'required' and no 'properties', so it checks nothing")
-    for key, spec in props.items():
-        if not isinstance(spec, dict):
-            die(f"schema: the entry for {key!r} must be an object")
-        if "type" in spec and (not isinstance(spec["type"], str) or spec["type"] not in TYPE_NAMES):
-            die(f"schema: type of {key!r} must be one of {', '.join(TYPE_NAMES)}")
-        if "enum" in spec and not isinstance(spec["enum"], list):
-            die(f"schema: enum of {key!r} must be a list")
-        for bound in ("minimum", "maximum"):
-            if bound in spec and (not isinstance(spec[bound], (int, float)) or isinstance(spec[bound], bool)
-                                  or (isinstance(spec[bound], float) and not math.isfinite(spec[bound]))):
-                die(f"schema: {bound} of {key!r} must be a finite number")
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--schema", required=True, help="output JSON schema (subset)")
     ap.add_argument("--output", required=True, help="raw LLM output text")
     args = ap.parse_args()
 
-    try:
-        schema = json.loads(Path(args.schema).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError) as exc:
-        die(f"cannot read schema {args.schema}: {type(exc).__name__}: {str(exc)[:200]}")
-    check_schema(schema)
+    schema = S.json_file(args.schema, SCHEMA)
+    if not schema.get("required") and not schema.get("properties"):
+        raise S.Damaged(f"{args.schema}: no 'required' and no 'properties', so it checks nothing")
     try:
         data = Path(args.output).read_bytes()
     except OSError as exc:
-        die(f"cannot read output {args.output}: {exc}")
+        raise S.Damaged(f"{args.output}: cannot be read: {exc.strerror or exc}") from None
 
     problems: list[str] = []
 
     # From here on everything that goes wrong is the model's output, not the caller's input: exit 1
-    # (re-ask), never 2. That includes bytes that are not UTF-8, nesting too deep to parse and a number
-    # too long to read — json.loads reports the last two as RecursionError / plain ValueError.
+    # (re-ask), never 2. That includes bytes that are not UTF-8, nesting too deep to parse, a number
+    # too long to read, NaN or infinity, and a key given twice: the reader refuses all of them.
     try:
         raw = data.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -154,12 +132,11 @@ def main() -> int:
         return 1
     try:
         try:
-            doc = json.loads(candidate)
-        except json.JSONDecodeError:
-            doc = json.loads(repair(candidate))
-    except (ValueError, RecursionError) as exc:
-        print(f"✗ extracted text is not valid JSON even after safe repair: {type(exc).__name__}: {str(exc)[:200]}",
-              file=sys.stderr)
+            doc = S.json_text(candidate, S.anything, "the output")
+        except S.Damaged:
+            doc = S.json_text(repair(candidate), S.anything, "the output")
+    except S.Damaged as exc:
+        print(f"✗ extracted text is not usable JSON even after safe repair: {exc}; re-ask.", file=sys.stderr)
         return 1
 
     if not isinstance(doc, dict):
@@ -182,9 +159,6 @@ def main() -> int:
         if enum is not None and val not in enum:
             problems.append(f"field {key!r} = {val!r} not in enum {enum}")
         if isinstance(val, (int, float)) and not isinstance(val, bool):
-            if isinstance(val, float) and not math.isfinite(val):       # nan and infinity pass every comparison below
-                problems.append(f"field {key!r} = {val} is not a finite number")
-                continue
             if "minimum" in spec and val < spec["minimum"]:
                 problems.append(f"field {key!r} = {val} below minimum {spec['minimum']}")
             if "maximum" in spec and val > spec["maximum"]:
@@ -200,9 +174,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)
