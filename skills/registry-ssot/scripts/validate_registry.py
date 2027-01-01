@@ -2,14 +2,23 @@
 """Validate a multi-agent registry JSON file for wiring consistency.
 
 Exit codes: 0 = no errors (warnings allowed), 1 = errors, or a registry that is
-missing, not JSON, or damaged so that the checks cannot run, which includes
+missing, not JSON, or does not have the declared shape (REGISTRY below), which includes
 "agents" being left out or not a list. An empty list is a registry without agents and passes.
 """
 
 import argparse
-import json
 import sys
 
+import strict_read as S
+
+# The registry is the pipeline's own file and may carry more than this check uses (open records).
+# What the check does use is declared: every agent has an id, and events are named by one line of text.
+EVENTS = S.list_of(S.line)
+REGISTRY = S.record(
+    {"agents": S.list_of(S.record({"id": S.line}, {"publishes": EVENTS, "subscribes_to": EVENTS}, open=True))},
+    {"terminal_events": EVENTS, "entry_events": EVENTS, "bus_derives_from_registry": S.flag,
+     "bus_graph": S.mapping(S.list_of(S.line))},
+    open=True)
 WILDCARD_TOKENS = {"ALL", "*"}
 
 
@@ -18,12 +27,8 @@ def _is_wildcard(subscribes_to):
 
 
 def validate(registry_path):
-    with open(registry_path) as f:
-        data = json.load(f)
-
-    agents = data.get("agents")
-    if not isinstance(agents, list):
-        raise ValueError("'agents' must be a list")
+    data = S.json_file(registry_path, REGISTRY)
+    agents = data["agents"]
     terminal_events = set(data.get("terminal_events", []))
     entry_events = set(data.get("entry_events", []))
     bus_derives = data.get("bus_derives_from_registry", False)
@@ -178,14 +183,7 @@ EXAMPLES
     parser.add_argument("registry", help="Path to the registry JSON file")
     args = parser.parse_args()
 
-    try:
-        errors, warnings = validate(args.registry)
-    except FileNotFoundError:
-        print(f"ERROR  file not found: {args.registry}", file=sys.stderr)
-        sys.exit(1)
-    except json.JSONDecodeError as exc:
-        print(f"ERROR  invalid JSON: {exc}", file=sys.stderr)
-        sys.exit(1)
+    errors, warnings = validate(args.registry)
 
     for line in warnings:
         print(line)
@@ -197,13 +195,8 @@ EXAMPLES
     elif not errors:
         print("OK     no errors (warnings above)")
 
-    sys.exit(1 if errors else 0)
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # One readable line instead of a traceback; exit 1 is this script's code for any error.
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(1)
+    S.run(main, 1)      # exit 1 is this script's code for any error, damaged input included

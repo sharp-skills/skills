@@ -24,10 +24,34 @@ from __future__ import annotations
 
 import argparse
 import glob
-import json
 import re
 import sys
 from pathlib import Path
+
+import strict_read as S
+
+# The config is this skill's own file: closed. A path may be one pattern or a list of them.
+PATHS = S.one_of(S.path_glob, S.list_of(S.path_glob))
+CONFIG = S.record(
+    {"registry": S.record({"file": S.path_glob}, {"agents_path": S.document, "publishes_key": S.line}),
+     "agents": S.mapping(S.record(optional={"registry_id": S.line, "schema": PATHS, "prompts": PATHS}))},
+    {"root": S.path_glob, "extra_allowed": S.list_of(S.line), "allowed_suffixes": S.list_of(S.line),
+     "exempt": S.list_of(S.line)})
+# An output schema is the project's JSON Schema: an object that may hold anything; the parts this
+# check walks (properties.status, oneOf/anyOf/allOf, definitions) are checked as they are walked.
+SCHEMA = S.record(open=True)
+
+
+def registry_shape(agents_path: str, publishes_key: str) -> S.Shape:
+    """The registry belongs to the pipeline and may carry anything else; the map of agents at
+    `agents_path` ("" = the document itself) and each agent's list of events are checked."""
+    shape = S.mapping(S.record(optional={publishes_key: S.list_of(S.line)}, open=True))
+    for key in reversed([k for k in agents_path.split(".") if k]):
+        shape = S.record({key: shape}, open=True)
+    return shape
+
+
+REGISTRY = registry_shape("agents", "publishes")      # as the shipped examples are wired
 
 # Status literals a prompt "teaches":  "status": "X"  |  status: X  |  status = "X"
 # Only UPPER_SNAKE tokens count — prose like `status: pending review` is ignored.
@@ -36,61 +60,42 @@ PROMPT_STATUS_RE = re.compile(
 )
 
 
-def fail_input(msg: str) -> "NoReturn":
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(2)
-
-
-def load_json(path: Path, what: str) -> dict:
-    if not path.exists():
-        fail_input(f"{what} not found: {path}")
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
-        fail_input(f"{what} is not valid JSON ({path}): {e}")
-
-
-def dig(doc: dict, dotted: str) -> object:
-    """Resolve 'a.b.c' inside a JSON document; empty string = whole document."""
-    node = doc
-    for key in filter(None, dotted.split(".")):
-        if not isinstance(node, dict) or key not in node:
-            fail_input(f"registry path {dotted!r}: key {key!r} not found")
-        node = node[key]
-    return node
-
-
-def collect_status_enums(node: object, acc: list[str]) -> list[str]:
+def collect_status_enums(node: object, acc: list[str], name: str, place: str = "") -> list[str]:
     """Collect every status enum/const, recursing through oneOf/anyOf/allOf.
 
     Recursion is mandatory: composed variants are exactly where forbidden
     statuses hide from top-level-only checks (see references/failure-catalog.md).
+    A part of the wrong kind is bad input: skipped, it would hide the statuses under it.
     """
+    def part(holder: dict, key: str, kind: type, where: str):
+        value = holder.get(key, kind())
+        if not isinstance(value, kind):
+            raise S.Damaged(f"{name}: {where}{key}: must be {'an object' if kind is dict else 'a list'}")
+        return value
+
     if not isinstance(node, dict):
-        return acc
-    st = (node.get("properties") or {}).get("status") or {}
-    if isinstance(st, dict):
-        for v in st.get("enum") or ([st["const"]] if "const" in st else []):
-            if isinstance(v, str):
-                acc.append(v)
+        raise S.Damaged(f"{name}: {place or 'the schema'}: must be an object")
+    status = part(part(node, "properties", dict, place), "status", dict, place + "properties.")
+    values = part(status, "enum", list, place + "properties.status.") + ([status["const"]] if "const" in status else [])
+    acc.extend(v for v in values if isinstance(v, str))
     for key in ("oneOf", "anyOf", "allOf"):
-        for sub in node.get(key) or []:
-            collect_status_enums(sub, acc)
+        for i, sub in enumerate(part(node, key, list, place)):
+            collect_status_enums(sub, acc, name, f"{place}{key}[{i}].")
     # `definitions`/`$defs` referenced variants
-    for defs_key in ("definitions", "$defs"):
-        for sub in (node.get(defs_key) or {}).values():
-            collect_status_enums(sub, acc)
+    for key in ("definitions", "$defs"):
+        for sub_name, sub in part(node, key, dict, place).items():
+            collect_status_enums(sub, acc, name, f"{place}{key}.{sub_name}.")
     return acc
 
 
 def allowed_for(agent: str, publishes: list[str], cfg: dict) -> set[str]:
-    return set(publishes) | set(cfg.get("extra_allowed") or [])
+    return set(publishes) | set(cfg.get("extra_allowed", []))
 
 
 def is_allowed(value: str, allowed: set[str], cfg: dict) -> bool:
     if value in allowed:
         return True
-    return any(value.endswith(sfx) for sfx in cfg.get("allowed_suffixes") or [])
+    return any(value.endswith(sfx) for sfx in cfg.get("allowed_suffixes", []))
 
 
 def expand_files(base: Path, patterns: list[str] | str, what: str,
@@ -113,25 +118,25 @@ def main() -> int:
     args = ap.parse_args()
 
     cfg_path = Path(args.config)
-    cfg = load_json(cfg_path, "config")
+    cfg = S.json_file(cfg_path, CONFIG)
     root = cfg_path.parent / cfg.get("root", ".")
 
-    registry = load_json(root / cfg["registry"]["file"], "registry")
-    agents_node = dig(registry, cfg["registry"].get("agents_path", ""))
-    if not isinstance(agents_node, dict):
-        fail_input("registry agents_path did not resolve to an object")
+    agents_path = cfg["registry"].get("agents_path", "")
     publishes_key = cfg["registry"].get("publishes_key", "publishes")
+    agents_node = S.json_file(root / cfg["registry"]["file"], registry_shape(agents_path, publishes_key))
+    for key in filter(None, agents_path.split(".")):
+        agents_node = agents_node[key]
 
-    agent_map: dict = cfg.get("agents") or {}
+    agent_map: dict = cfg["agents"]
     if not agent_map:
-        fail_input("config has no 'agents' map — wiring must be explicit "
-                   "(implicit derivation is a fail-open hole; see failure catalog)")
+        raise S.Damaged(f"{cfg_path}: agents: is empty — wiring must be explicit "
+                        "(implicit derivation is a fail-open hole; see failure catalog)")
     if args.agent:
         if args.agent not in agent_map:
-            fail_input(f"--agent {args.agent}: not in config agents map")
+            raise S.Damaged(f"--agent {args.agent}: not in config agents map")
         agent_map = {args.agent: agent_map[args.agent]}
 
-    exempt = set(cfg.get("exempt") or [])
+    exempt = set(cfg.get("exempt", []))
     violations: list[str] = []
     errors: list[str] = []
     checked_schemas = checked_prompts = 0
@@ -146,13 +151,12 @@ def main() -> int:
                           f"{wiring.get('registry_id', agent)!r} — explicit wiring "
                           f"must fail loudly, fix the config")
             continue
-        allowed = allowed_for(agent, entry.get(publishes_key) or [], cfg)
+        allowed = allowed_for(agent, entry.get(publishes_key, []), cfg)
 
         # 1. schema enums (recursive)
-        for sp in expand_files(root, wiring.get("schema") or [], "schema",
+        for sp in expand_files(root, wiring.get("schema", []), "schema",
                                agent, errors):
-            doc = load_json(sp, f"{agent} schema")
-            enum = collect_status_enums(doc, [])
+            enum = collect_status_enums(S.json_file(sp, SCHEMA), [], str(sp))
             checked_schemas += 1
             for v in sorted(set(enum)):
                 if not is_allowed(v, allowed, cfg):
@@ -163,9 +167,9 @@ def main() -> int:
                         f"Align the enum to {sorted(allowed)} or drop it.")
 
         # 2. prompt exemplars
-        for pp in expand_files(root, wiring.get("prompts") or [], "prompt",
+        for pp in expand_files(root, wiring.get("prompts", []), "prompt",
                                agent, errors):
-            text = pp.read_text(encoding="utf-8", errors="replace")
+            text = S.text_file(pp)
             checked_prompts += 1
             taught = {m.group(1) for m in PROMPT_STATUS_RE.finditer(text)}
             for v in sorted(taught):
@@ -193,9 +197,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

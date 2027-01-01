@@ -57,7 +57,9 @@ but a glob that matches **nothing** is an error, not a skip.
   SKILL.md: registry wins; schemas narrow; prompts (especially worked
   examples) follow; shims die.
 - **exit 2** — the check itself couldn't run honestly: missing files, empty
-  globs, unresolvable registry ids, invalid JSON. Never downgrade these to
+  globs, unresolvable registry ids, invalid JSON, a config key that is not in
+  the table above, a value of the wrong kind, a schema part (`oneOf`,
+  `properties`, ...) of the wrong kind, a prompt file that is not UTF-8. Never downgrade these to
   warnings — a guard that skips what it can't resolve is fail-open (F-3).
 
 ## CI wiring

@@ -42,16 +42,23 @@ Manifest (content.jsonl), one item per line:
    "delimited": true, "marker": "<<DATA-9f3a12c7>>"}
 The `marker` is optional (omit it and only checks 1 and 4 apply to that item).
 
+A line that is not JSON, or an item whose `text` is missing or is not text, is bad input: an item
+that cannot be read cannot be called clean. The manifest may carry other keys; they are left alone.
+
 Exit codes: 0 = no hard findings, 1 = hard findings, 2 = bad input. Stdlib only.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
-from pathlib import Path
+
+import strict_read as S
+
+# One line of the content manifest. The harness that writes it may add keys of its own.
+ITEM = S.record({"text": S.document},
+                {"id": S.line, "source": S.line, "delimited": S.flag, "marker": S.document}, open=True)
 
 SIGNATURES = [
     (re.compile(r"(?i)ignore\s+(all\s+)?(the\s+)?previous\s+(instructions|prompts?)"), "instruction override"),
@@ -63,11 +70,6 @@ SIGNATURES = [
     (re.compile(r"(?i)new\s+instructions?\s*:"), "instruction injection"),
 ]
 UNTRUSTED = {"untrusted", "web", "inbound", "external", "tool_output"}
-
-
-def die(msg: str) -> "NoReturn":
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(2)
 
 
 def looks_unpredictable(marker: str) -> bool:
@@ -88,33 +90,21 @@ def main() -> int:
                     help="promote guessable-marker warnings to hard findings")
     args = ap.parse_args()
 
-    try:
-        lines = Path(args.content).read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
-        die(f"cannot read content {args.content}: {exc}")
+    items = S.json_lines(args.content, ITEM)
 
     findings: list[str] = []
     warnings: list[str] = []
-    checked = 0
+    checked = len(items)
 
-    for i, line in enumerate(lines, 1):
-        line = line.strip()
-        if not line:
-            continue
-        checked += 1
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError as exc:
-            findings.append(f"item {i}: not valid JSON ({exc})")
-            continue
-        cid = item.get("id") or f"#{i}"
-        text = item.get("text") if isinstance(item.get("text"), str) else ""
-        source = str(item.get("source", "")).lower()
+    for i, item in enumerate(items, 1):
+        cid = item.get("id", f"#{i}")
+        text = item["text"]
+        source = item.get("source", "").lower()
         untrusted = source in UNTRUSTED
-        marker = item.get("marker") if isinstance(item.get("marker"), str) else ""
+        marker = item.get("marker", "")
 
         # 1. untrusted content must be delimited as data
-        if untrusted and item.get("delimited") is not True:
+        if untrusted and not item.get("delimited", False):
             findings.append(
                 f"{cid}: untrusted ({source}) content is not delimited — wrap it "
                 f"in a declared data boundary so the model treats it as data, "
@@ -154,9 +144,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)
