@@ -41,6 +41,9 @@ WEB_CODES = ("the person declined", "denied by permission", "site refused", "fai
 # Codes that close an address for good. The other two (failed twice, no tool) are counted by the final
 # check: when more than half the addresses end that way, too little was read.
 CLOSED = ("the person declined", "denied by permission", "site refused", "for the person to open", "no address")
+# The plan's own codes: each stands only on a line where the plan itself wrote it. On a line the plan
+# gave an address to open, neither is a reason for not opening it.
+PLAN_CODES = ("for the person to open", "no address")
 # A ledger written before the codes has four fields, with the reason in the last one. It is still read,
 # in its exact form only: one of these openings, a colon, an explanation.
 OLD_OPENINGS = {"the person declined": "the person declined", "denied by permission": "denied by permission",
@@ -270,13 +273,18 @@ def guess_kind(what):
     return best
 
 
-def stores_for(countries, stores=None):
+def stores_for(countries, stores=None, form=FORM):
     """(country codes for the app and podcast stores, codes for the map search, note or None).
     A store address always carries a real code: with no country, or only the EU or 'intl', a default is
     used and said, never a placeholder. --store chooses the app and podcast stores only: the map is
-    searched in the countries named, whatever stores were chosen."""
+    searched in the countries named, whatever stores were chosen. (In a ledger written before the
+    codes, form None, the map followed --store, and was without a country limit only when neither
+    the UK nor the US was named.)"""
     own = [{"uk": "gb", "us": "us"}[c] for c in countries if c in ("uk", "us")]
     wide = [None] if not own or any(c in ("eu", "intl") for c in countries) else []      # the map without a country limit
+    if form != FORM:
+        return (list(stores) if stores else own + (["de", "fr"] if "eu" in countries else []) or ["us"],
+                list(stores) if stores else own or [None], None)
     if stores:
         return list(stores), own + wide, None
     ccs, note = list(own), None
@@ -291,8 +299,11 @@ def stores_for(countries, stores=None):
     return ccs, own + wide, note
 
 
-def plan(name, kind=None, what="", countries=(), stores=None):
-    """Ordered list of rows: dict(place, address, none, outcome, seen). outcome '?' = to be filled."""
+def plan(name, kind=None, what="", countries=(), stores=None, form=FORM):
+    """Ordered list of rows: dict(place, address, none, outcome, code, seen). outcome '?' = to be filled.
+    `form` None gives the places as a ledger written before the codes has them, so that such a ledger
+    can still be checked: the same addresses, under the names they had then."""
+    old = form != FORM
     name = name.strip()
     words, joined = name_forms(name)
     multi = len(words) > 1
@@ -308,7 +319,7 @@ def plan(name, kind=None, what="", countries=(), stores=None):
     whole = (name.lower() if plain_ascii(name) else name) if signs else None
     bare_tag = ", written without its signs" if signs else ""
     kind = kind or guess_kind(what) or "general"
-    ccs, osm_ccs, _ = stores_for(countries, stores)
+    ccs, osm_ccs, _ = stores_for(countries, stores, form)
     q = lambda s: quote(s, safe="")
     rows = []
 
@@ -329,6 +340,8 @@ def plan(name, kind=None, what="", countries=(), stores=None):
                   q(joined) + ("+OR+" + "-".join(q(w) for w in words) if multi else ""),
              "cc": cc or "", "CC": (cc or "").upper(),
              "CCL": (cc or "").upper(), "osmcc": "&countrycodes=" + cc if cc else ""}
+        if old and key == "steam":
+            label = "Steam store"           # it carried no country then
         add(re.sub(r"\s+", " ", label.format(**f)).strip() + tag, url.format(**f), none)
 
     def hosted(key):
@@ -354,7 +367,7 @@ def plan(name, kind=None, what="", countries=(), stores=None):
             own = idn(joined)
             if own:
                 fill(key, host=own, tag=", in the name's own letters (%s)" % joined)
-            else:
+            elif lat is None or not old:       # the older plan left this line out when a Latin spelling stood above it
                 add(P[key][0] + ("" if lat is None else ", in the name's own letters (%s)" % joined), "-", "",
                     "not checked", "the name cannot be written as a domain label", "no address")
 
@@ -441,7 +454,9 @@ def ledger_text(name, kind, rows, args=None):
            "#   none        = the answer was read and nothing in it bears the exact name.",
            "#   not checked = the site refused, the fetch failed twice, or a person or hook denied it. Replace the",
            "#                 - in the fourth field with the code that says why, exactly as spelt here:",
-           "#                 %s." % " / ".join(CODES),
+           "#                 %s." % " / ".join(c for c in CODES if c not in PLAN_CODES),
+           "#                 (%s are the plan's own: they stay on the lines" % " and ".join("'%s'" % c for c in PLAN_CODES),
+           "#                 that carry them below and are written on no other line.)",
            "#                 For a web search only: %s." % " / ".join(WEB_CODES),
            "#                 A refusal is a legitimate outcome when it is real; never write a code for something",
            "#                 that did not happen. The last field is a free note (what the site answered, the",
@@ -536,13 +551,20 @@ def read_ledger(path):
     return args, rows
 
 
-def why(r):
-    """The code that says why a row is not checked, or None: the fourth field if it is one of the
-    codes, or, in a row without that field, the opening of a reason written in the exact old form."""
+def stated(r):
+    """The code a row states: the fourth field if it is one of the codes, or, in a row without that
+    field, the opening of a reason written in the exact old form. None if it states none."""
     if r["coded"]:
         return r["code"] if r["code"] in CODES else None
     m = OLD_FORM.match(re.sub(r"\s+", " ", r["seen"]))
     return OLD_OPENINGS[m.group(1).lower()] if m else None
+
+
+def why(r, own):
+    """The code that says why a row is not checked, or None. One of the plan's own codes counts only
+    on a line where the plan wrote it: `own` is {(place, address): code} of the plan."""
+    code = stated(r)
+    return None if code in PLAN_CODES and own.get((r["place"], r["address"])) != code else code
 
 
 MAX_LEDGER = 2 * 1024 * 1024
@@ -580,7 +602,7 @@ def planned_rows(args, path):
         raise S.Damaged("%s: the plan's arguments: name: %s" % (path, exc)) from None
     if len(stores) > 5 or any(not re.fullmatch(r"[a-z]{2}", c) for c in stores):
         raise S.Damaged("%s: the plan's arguments: stores: must be up to five two-letter country codes" % path)
-    return plan(name, args.get("kind"), args.get("what", ""), args.get("countries", []), stores)[1]
+    return plan(name, args.get("kind"), args.get("what", ""), args.get("countries", []), stores, args.get("form"))[1]
 
 
 def verify(ledger_path, report_path=None):
@@ -596,13 +618,14 @@ def verify(ledger_path, report_path=None):
         problems.append("the ledger says '%s', yet %d place(s) are 'found' or 'none', which means they were read. Delete "
                         "the '%s' line, or mark these 'not checked' if nothing was opened:\n%s"
                         % (NO_TOOLS, len(read), NO_TOOLS, "\n".join("      ledger line %d (%s)" % (r["line"], r["place"]) for r in read)))
+    own = {(w["place"], w["address"]): w["code"] for w in wanted if w["code"]}
     have = {(r["place"], r["address"]) for r in rows}
     gone = [w for w in wanted if (w["place"], w["address"]) not in have]
     if gone:
         problems.append("%d planned place(s) are missing from the ledger or were renamed (each planned line is looked "
                         "for by its place and address; an added line does not make up for it). Put these back, each "
                         "with an outcome; a place you did not open is 'not checked | ... | <code> | note':\n%s"
-                        % (len(gone), "\n".join("      ? | %s | %s | - |" % (w["place"], w["address"]) for w in gone)))
+                        % (len(gone), "\n".join("      ? | %s | %s |%s" % (w["place"], w["address"], " - |" if args.get("form") == FORM else "") for w in gone)))
     found, nc, none, blank = [], [], [], []
     for r in rows:
         where = "ledger line %d (%s)" % (r["line"], r["place"] or "?")
@@ -619,12 +642,23 @@ def verify(ledger_path, report_path=None):
                 problems.append("%s is 'found' but the last field is empty. Write the name as shown and who it is." % where)
         elif r["outcome"] == "not checked":
             nc.append(r)
-            if r["coded"] and why(r) is None:
+            if stated(r) in PLAN_CODES and why(r, own) is None:
+                problems.append("%s is 'not checked' with '%s', which is the plan's own code: it stands only on the "
+                                "lines the plan wrote it on, and this is not one of them. %s"
+                                % (where, stated(r), "Open the address now, or write the code for what happened: %s."
+                                   % " / ".join(c for c in CODES if c not in PLAN_CODES) if r["address"].startswith("http")
+                                   else "Write the code for what happened: %s." % " / ".join(c for c in CODES if c not in PLAN_CODES)))
+            elif r["coded"] and stated(r) is None:
                 problems.append("%s is 'not checked', but its fourth field (%s) is not one of the codes. Write there, "
                                 "exactly as spelt, one of: %s. What happened goes in the last field."
-                                % (where, r["code"] or "-", " / ".join(CODES)))
+                                % (where, r["code"] or "-", " / ".join(c for c in CODES if c not in PLAN_CODES)))
             elif not r["coded"] and not r["seen"]:
                 problems.append("%s is 'not checked' with no reason. Write why in the last field." % where)
+            elif not r["coded"] and stated(r) is None and (r["place"], r["address"]) not in own:
+                problems.append("%s is 'not checked', but its reason is not in the form of a ledger without the code "
+                                "field: one of %s, then a colon and what happened. Any other wording is read as work "
+                                "left undone: open the address now, or write what happened in that form."
+                                % (where, ", ".join("'%s'" % o for o in OLD_OPENINGS)))
         else:
             none.append(r)
     is_web = lambda r: r["place"].lower().startswith("web search")
@@ -633,7 +667,7 @@ def verify(ledger_path, report_path=None):
                         "browser tool for the addresses, never curl), then write found, none or not checked + why:\n%s"
                         % (len(blank), "\n".join("      %s  %s" % (r["place"], r["address"]) for r in blank)))
     if not no_tools:
-        web_undone = [r for r in rows if is_web(r) and r["outcome"] == "not checked" and why(r) not in WEB_CODES]
+        web_undone = [r for r in rows if is_web(r) and r["outcome"] == "not checked" and why(r, own) not in WEB_CODES]
         if web_undone:
             problems.append("the web searches were not run, so nothing was looked for. Looking the name up is what the "
                             "person asked for: no further consent is needed. Run now with the web-search tool:\n%s\n"
@@ -649,8 +683,8 @@ def verify(ledger_path, report_path=None):
                             % ("\n".join("      " + r["address"] for r in web_undone), " / ".join(WEB_CODES),
                                ", ".join("'%s'" % o for o in OLD_OPENINGS if OLD_OPENINGS[o] in WEB_CODES), NO_TOOLS))
         todo = [r for r in rows if not is_web(r) and r["address"].startswith("http")
-                and not (r["outcome"] == "not checked" and why(r) == "for the person to open")]
-        skipped = [r for r in todo if r["outcome"] == "not checked" and why(r) not in CLOSED]
+                and not (r["outcome"] == "not checked" and why(r, own) == "for the person to open")]
+        skipped = [r for r in todo if r["outcome"] == "not checked" and why(r, own) not in CLOSED]
         if todo and len(skipped) * 2 > len(todo):
             problems.append("%d of %d addresses are 'not checked' without a refusal: too few were read to say anything. "
                             "A failed shell download is not a refusal: open these now with the page-fetch or browser "

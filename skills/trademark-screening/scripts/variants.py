@@ -85,50 +85,77 @@ def cell(text):
     return "'" + text if text[:1] in ("=", "+", "-", "@") else text
 
 
+class LogRow(S.Shape):
+    """One row of a query log, {column: cell}: its status is one of STATUSES, and the other cells agree
+    with it. The rules run across cells, so they are written here and not as a record of cells."""
+    def problems(self, r):
+        """What is wrong with the row, each as a sentence; empty if nothing is."""
+        num = lambda v: re.fullmatch(r"[0-9]{1,9}", v) is not None       # isdigit() also accepts signs int() cannot read
+        st = r["status"].strip().lower()
+        tot, op = r["total_results"].strip(), r["results_opened"].strip()
+        if st not in STATUSES:
+            return ["status %r is not one of: %s" % (r["status"], ", ".join(STATUSES))]
+        found = []
+        if st in ("run", "cut off"):
+            if not r["query_or_image"].strip():
+                found.append("status %r needs the query typed, or the image searched with, in query_or_image" % st)
+            if not is_date(r["date_run"].strip()):
+                found.append("status %r needs date_run (YYYY-MM-DD)" % st)
+            if not num(tot):
+                found.append("status %r needs the result count seen on the page in total_results; "
+                             "if no count was seen, the status is 'failed'" % st)
+            elif not num(op):
+                found.append("results_opened must be a number (0 if none were opened)")
+            elif int(op) > int(tot):
+                found.append("results_opened (%s) is more than total_results (%s)" % (op, tot))
+        else:
+            if tot or op:
+                found.append("status %r but counts are filled in (%r, %r). Leave them BLANK: "
+                             "a number here reads as a search result nobody saw" % (st, tot, op))
+            if st in ("failed", "refused by site") and not r["notes"].strip():
+                found.append("status %r needs a note saying what happened" % st)
+        return found
+
+    def __call__(self, value, place=""):
+        found = self.problems(value)
+        if found:
+            raise S.Damaged((place + ": " if place else "") + found[0])
+        return value
+
+
+# The query log as a whole: what a filled log must be for --check to count its searches.
+LOG = S.table(COLUMNS, LogRow())
+
+
 def check_log(path):
     """Validate a filled-in query log. Returns (problems, summary_lines). A file that is not a log at all
     (another heading, a row with too many or too few cells, an open quote, a line break inside a cell)
-    is S.Damaged: no row of it is trusted."""
-    num = lambda v: re.fullmatch(r"[0-9]{1,9}", v) is not None       # isdigit() also accepts signs int() cannot read
-    rows = S.csv_file(places.regular(path, places.MAX_LEDGER), COLUMNS)
+    is S.Damaged: no row of it is trusted. A row that breaks the rules of LogRow is a problem, named
+    with its line: every such row is listed, and none of them is counted."""
+    rows = S.csv_file(places.regular(path, places.MAX_LEDGER), LOG.columns)
     problems, by_status, per_source = [], {}, {}
     register_run = False
     for r in rows:
         st = r["status"].strip().lower()
         tot, op = r["total_results"].strip(), r["results_opened"].strip()
-        where = "line %d (%s: %s)" % (r["line"], r["source"], r["query_or_image"][:40])
+        found = LOG.row.problems(r)
+        problems += ["line %d: %s  (%s: %s)" % (r["line"], p, r["source"], r["query_or_image"][:40]) for p in found]
         if st not in STATUSES:
-            problems.append("%s: status %r is not one of: %s" % (where, r["status"], ", ".join(STATUSES)))
             continue
         by_status[st] = by_status.get(st, 0) + 1
         src = per_source.setdefault(r["source"], {"run": 0, "cut": 0, "other": 0, "total": 0, "opened": 0, "seen": 0})
         register_run = register_run or (st == "run" and is_register(r["source"]))
         if st in ("run", "cut off"):
             src["run" if st == "run" else "cut"] += 1
-            if not r["query_or_image"].strip():
-                problems.append("%s: status %r needs the query typed, or the image searched with, in query_or_image"
-                                % (where, st))
-            if not is_date(r["date_run"].strip()):
-                problems.append("%s: status %r needs date_run (YYYY-MM-DD)" % (where, st))
-            if not num(tot):
-                problems.append("%s: status %r needs the result count seen on the page in total_results; "
-                                "if no count was seen, the status is 'failed'" % (where, st))
-            elif not num(op):
-                problems.append("%s: results_opened must be a number (0 if none were opened)" % where)
-            elif int(op) > int(tot):
-                problems.append("%s: results_opened (%s) is more than total_results (%s)" % (where, op, tot))
-            elif st == "run":
+            if not (tot.isascii() and op.isascii() and tot.isdigit() and op.isdigit() and int(op) <= int(tot)):
+                continue
+            if st == "run":
                 src["total"] += int(tot)
                 src["opened"] += int(op)
             else:                   # not all of these results were read: they stay out of the totals
                 src["seen"] += int(tot)
         else:
             src["other"] += 1
-            if tot or op:
-                problems.append("%s: status %r but counts are filled in (%r, %r). Leave them BLANK: "
-                                "a number here reads as a search result nobody saw" % (where, st, tot, op))
-            if st in ("failed", "refused by site") and not r["notes"].strip():
-                problems.append("%s: status %r needs a note saying what happened" % (where, st))
     lines = ["Queries: %d in the log; %s." % (len(rows), "; ".join("%d %s" % (by_status[k], k)
                                                                      for k in STATUSES if k in by_status))]
     for name, v in per_source.items():
