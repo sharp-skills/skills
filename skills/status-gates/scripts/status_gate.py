@@ -25,17 +25,38 @@ Stdlib only.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from dataclasses import dataclass, field
-from pathlib import Path
 
+import strict_read as S
+
+# What this script reads. The config is this skill's own, so it is closed; the registry belongs to the
+# pipeline and may carry anything else, but what the gate uses in it is checked.
+CONFIG = S.record(optional={
+    "extra_allowed": S.list_of(S.line), "allowed_suffixes": S.list_of(S.line), "exempt": S.list_of(S.line),
+    "registry": S.record(optional={"agents_path": S.line, "publishes_key": S.line, "id_key": S.line})})
 DEFAULT_CONFIG = {
     "extra_allowed": ["PIPELINE_FAILED"],
     "allowed_suffixes": ["_SKIPPED"],
     "exempt": [],
     "registry": {"agents_path": "agents", "publishes_key": "publishes", "id_key": "id"},
 }
+
+
+def registry_shape(cfg: dict) -> S.Shape:
+    """The registry as the config says to read it. Agents come in two documented forms:
+    {agent_id: {publishes: [...]}} (native) or [{id: agent_id, publishes: [...]}, ...] (registry-ssot)."""
+    reg = {**DEFAULT_CONFIG["registry"], **cfg.get("registry", {})}
+    publishes = {reg["publishes_key"]: S.list_of(S.line)}
+    shape = S.one_of(S.mapping(S.record(optional=publishes, open=True)),
+                     S.list_of(S.record({reg["id_key"]: S.line}, publishes, open=True)))
+    for key in reversed([k for k in reg["agents_path"].split(".") if k]):
+        shape = S.record({key: shape}, open=True)
+    return shape
+
+
+REGISTRY = registry_shape({})
+STATUS = S.line
 
 
 @dataclass
@@ -53,38 +74,23 @@ class Verdict:
                 f"status from that vocabulary; do not invent new ones.")
 
 
-def dig(doc: dict, dotted: str) -> object:
-    node = doc
-    for key in filter(None, dotted.split(".")):
-        if not isinstance(node, dict) or key not in node:
-            raise KeyError(f"registry path {dotted!r}: key {key!r} not found")
-        node = node[key]
-    return node
-
-
-def load_registry(path: str | Path, cfg: dict) -> dict:
-    doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    reg = cfg.get("registry", {})
-    agents = dig(doc, str(reg.get("agents_path", "agents")))
-    # Accept both shapes so the gate reads the same registry the bus derives from:
-    #   dict  — {agent_id: {publishes: [...]}}                      (status-gates native)
-    #   list  — [{id: agent_id, publishes: [...]}, ...]             (registry-ssot canonical)
+def load_registry(path, cfg: dict) -> dict:
+    reg = {**DEFAULT_CONFIG["registry"], **cfg.get("registry", {})}
+    agents = S.json_file(path, registry_shape(cfg))
+    for key in filter(None, reg["agents_path"].split(".")):
+        agents = agents[key]
     if isinstance(agents, list):
-        id_key = str(reg.get("id_key", "id"))
-        agents = {a[id_key]: a for a in agents
-                  if isinstance(a, dict) and id_key in a}
-    if not isinstance(agents, dict):
-        raise ValueError("agents_path did not resolve to an object or a list of agents with an id")
+        agents = {a[reg["id_key"]]: a for a in agents}
     return agents
 
 
 def gate(agents: dict, agent_id: str, status: str | None, cfg: dict | None = None) -> Verdict:
     """The gate. Deterministic; derives everything from the registry + config."""
     cfg = {**DEFAULT_CONFIG, **(cfg or {})}
-    publishes_key = str(cfg.get("registry", {}).get("publishes_key", "publishes"))
+    publishes_key = {**DEFAULT_CONFIG["registry"], **cfg.get("registry", {})}["publishes_key"]
 
     # Rule 4: observers are exempt BY NAME — their status is an ack, not a bus event.
-    if agent_id in set(cfg.get("exempt") or []):
+    if agent_id in cfg["exempt"]:
         return Verdict(True, "EXEMPT_OBSERVER")
 
     entry = agents.get(agent_id)
@@ -95,8 +101,8 @@ def gate(agents: dict, agent_id: str, status: str | None, cfg: dict | None = Non
         return Verdict(True, "NO_STATUS")
 
     # Rule 1: allowed set is DERIVED — publishes + skip forms + shared terminals.
-    allowed = frozenset(entry.get(publishes_key) or []) | frozenset(cfg.get("extra_allowed") or [])
-    if status in allowed or any(status.endswith(sfx) for sfx in cfg.get("allowed_suffixes") or []):
+    allowed = frozenset(entry.get(publishes_key, [])) | frozenset(cfg["extra_allowed"])
+    if status in allowed or any(status.endswith(sfx) for sfx in cfg["allowed_suffixes"]):
         return Verdict(True, "ALLOWED", allowed)
     return Verdict(False, "REJECTED", allowed)
 
@@ -111,16 +117,8 @@ def main() -> int:
 
     cfg = dict(DEFAULT_CONFIG)
     if args.config:
-        try:
-            cfg.update(json.loads(Path(args.config).read_text(encoding="utf-8")))
-        except (OSError, json.JSONDecodeError) as exc:
-            print(f"ERROR: cannot read config: {exc}", file=sys.stderr)
-            return 2
-    try:
-        agents = load_registry(args.registry, cfg)
-    except (OSError, json.JSONDecodeError, KeyError, ValueError) as exc:
-        print(f"ERROR: cannot read registry: {exc}", file=sys.stderr)
-        return 2
+        cfg.update(S.json_file(args.config, CONFIG))
+    agents = load_registry(args.registry, cfg)
 
     verdict = gate(agents, args.agent, args.status, cfg)
     stream = sys.stdout if verdict.ok else sys.stderr
@@ -129,9 +127,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

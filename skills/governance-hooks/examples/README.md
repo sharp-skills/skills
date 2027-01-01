@@ -16,5 +16,10 @@ sh selftest.sh
 | hook adapter | tool-call JSON on stdin (block, allow, fail-open) | exit 2 / 0 / 0 |
 | drift | snapshot → clean → mutate `demo/config/app.json` → dirty | 0 → 0 → 2 |
 
+Every call is listed in `cases.json` with the files it reads and the result it must give. The hook has
+more than one answer to a bad config, so its cases list them: a damaged rule inside the config is
+skipped with a warning (exit 0, or exit 2 if a healthy rule still blocks), and a config that cannot
+be read at all blocks (exit 2).
+
 `zones.json` here is a minimal working config; the full field reference is in
 `references/wiring.md`.

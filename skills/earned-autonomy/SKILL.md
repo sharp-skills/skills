@@ -106,7 +106,7 @@ result reviewable after the fact?** Those decide the rung. Importance alone does
 | `references/ladder-design.md` | **READ** | Grant record fields, running the promotion loop, demotion, what to do about approval fatigue, wiring the ledger so the agent cannot reach it. |
 | `examples/grants.good.jsonl` | **READ** | A defensible ledger, including the counter-intuitive `act`-on-an-unwatched-channel case. |
 | `examples/grants.bad.jsonl` | **READ** | Six plausible grants that are not defensible, each with `_fails_because`. |
-| `examples/selftest.sh` | **RUN** | 18 assertions over both fixtures. |
+| `examples/selftest.sh` | **RUN** | Runs every case in `examples/cases.json` over both fixtures. |
 
 ```sh
 python3 scripts/autonomy_check.py --grants grants.jsonl              # 0 clean / 1 violations / 2 unreadable
@@ -134,7 +134,7 @@ sh examples/selftest.sh
 
 ## Verification checklist
 
-- [ ] `sh examples/selftest.sh` passes (18 assertions).
+- [ ] `sh examples/selftest.sh` passes.
 - [ ] No grant's `granted_by` is an agent, and no agent has a tool that writes the ledger.
 - [ ] Every `act` grant has a trailing clean streak at or above the threshold, scoped to
       that exact (action, resource).

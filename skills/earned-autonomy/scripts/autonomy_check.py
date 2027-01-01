@@ -23,8 +23,8 @@ can emit one JSON object per grant is supported.
 """
 
 import argparse
-import json
-import sys
+
+import strict_read as S
 
 # The ladder, lowest authority first. Each rung is a different answer to
 # "what happens when the agent decides to act?"
@@ -36,11 +36,19 @@ AUTONOMOUS = {"act"}
 
 # Verdicts a human can return on a proposal. Only one of them is clean.
 CLEAN_VERDICT = "accepted"
-KNOWN_VERDICTS = {CLEAN_VERDICT, "edited", "rejected", "ignored"}
 
 DEFAULT_MIN_STREAK = 10
 
-REQUIRED = ("grant_id", "action", "resource", "principal", "rung", "granted_by")
+# One grant of the ledger. A ledger may record more per grant (dates, notes), so other keys are left
+# alone; the keys this check reads must be present where required and of these kinds. A verdict
+# outside the known ones is damage: a typo must not read as a clean verdict, nor as an unclean one.
+GRANT = S.record(
+    {"grant_id": S.line, "action": S.line, "resource": S.line, "principal": S.line, "rung": S.line, "granted_by": S.line},
+    {"evidence": S.record(optional={"scope": S.line, "verdicts": S.list_of(S.choice(CLEAN_VERDICT, "edited", "rejected", "ignored"))},
+                          open=True),
+     "side_effect": S.flag, "review_channel": S.record(optional={"name": S.line, "watched": S.flag}, open=True),
+     "expires": S.line}, open=True)
+MIN_STREAK = S.whole(1)
 
 
 def trailing_clean_streak(verdicts):
@@ -61,10 +69,7 @@ def trailing_clean_streak(verdicts):
 
 def check_grant(grant, min_streak, strict):
     """Yield human-readable violations for one grant record."""
-    where = grant.get("grant_id")
-    action = grant.get("action", "")
-    resource = grant.get("resource", "")
-    rung = grant.get("rung")
+    where, action, resource, rung = grant["grant_id"], grant["action"], grant["resource"], grant["rung"]
 
     # 0. The rung has to be on the ladder at all.
     if rung not in RUNGS:
@@ -75,18 +80,17 @@ def check_grant(grant, min_streak, strict):
         return
 
     # 1. THE invariant: a grant is something a human hands over.
-    granted_by = grant.get("granted_by", "")
+    granted_by = grant["granted_by"]
     if not granted_by.startswith("human:"):
-        actor = granted_by or "nobody"
         yield (
-            f"{where}: granted_by is '{actor}' — authority must be conferred by a human "
+            f"{where}: granted_by is '{granted_by}' — authority must be conferred by a human "
             f"principal. An agent that can write this ledger has unbounded authority "
             f"regardless of what the rung says"
         )
 
     # 2. Autonomy is earned from a trailing run of clean human verdicts.
-    evidence = grant.get("evidence") or {}
-    verdicts = evidence.get("verdicts") or []
+    evidence = grant.get("evidence", {})
+    verdicts = evidence.get("verdicts", [])
     streak = trailing_clean_streak(verdicts)
     if rung in AUTONOMOUS and streak < min_streak:
         yield (
@@ -99,16 +103,16 @@ def check_grant(grant, min_streak, strict):
     scope = evidence.get("scope")
     expected = f"{action}@{resource}"
     if rung in AUTONOMOUS and scope != expected:
-        got = scope if scope else "not declared"
+        got = scope if scope is not None else "not declared"
         yield (
             f"{where}: evidence scope is {got} but this grant covers {expected} — "
             f"a record earned somewhere else is not evidence for acting here"
         )
 
     # 4. Scope: the same verb on two resources is two different risks.
-    if not resource or resource == "*":
+    if resource == "*":
         yield (
-            f"{where}: resource is '{resource or 'missing'}' — grants key on "
+            f"{where}: resource is '{resource}' — grants key on "
             f"(action, resource, principal). '{action}' against a harmless target and "
             f"against a consequential one are not the same permission"
         )
@@ -122,7 +126,7 @@ def check_grant(grant, min_streak, strict):
         )
 
     # 6. Asking in a channel nobody reads is not a safeguard.
-    channel = grant.get("review_channel") or {}
+    channel = grant.get("review_channel", {})
     if rung == "ask" and channel.get("watched") is not True:
         name = channel.get("name", "unnamed")
         yield (
@@ -133,42 +137,11 @@ def check_grant(grant, min_streak, strict):
         )
 
     # 7. (--strict) A grant with no review date drifts forever.
-    if strict and not grant.get("expires"):
+    if strict and "expires" not in grant:
         yield (
             f"{where}: no expires — authority granted once and never revisited "
             f"outlives the conditions that justified it"
         )
-
-
-def load(path):
-    """Read the ledger, or exit 2. Malformed input must never pass quietly."""
-    grants = []
-    try:
-        with open(path, encoding="utf-8") as handle:
-            for number, line in enumerate(handle, start=1):
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                try:
-                    record = json.loads(line)
-                except json.JSONDecodeError as exc:
-                    sys.stderr.write(f"autonomy_check: {path}:{number} is not valid JSON: {exc}\n")
-                    raise SystemExit(2)
-                if not isinstance(record, dict):
-                    sys.stderr.write(f"autonomy_check: {path}:{number} is not an object\n")
-                    raise SystemExit(2)
-                grants.append((number, record))
-    except FileNotFoundError:
-        sys.stderr.write(f"autonomy_check: no such ledger: {path}\n")
-        raise SystemExit(2)
-
-    if not grants:
-        sys.stderr.write(
-            f"autonomy_check: {path} contains no grants — an empty ledger would pass "
-            f"every check while governing nothing\n"
-        )
-        raise SystemExit(2)
-    return grants
 
 
 def main():
@@ -178,7 +151,7 @@ def main():
     parser.add_argument("--grants", required=True, help="path to the grant ledger JSONL")
     parser.add_argument(
         "--min-streak",
-        type=int,
+        type=S.option(MIN_STREAK),
         default=DEFAULT_MIN_STREAK,
         help=f"clean verdicts required to hold an autonomous rung (default {DEFAULT_MIN_STREAK})",
     )
@@ -188,37 +161,20 @@ def main():
     parser.add_argument("--quiet", action="store_true", help="print the summary line only")
     args = parser.parse_args()
 
-    if args.min_streak < 1:
-        sys.stderr.write("autonomy_check: --min-streak must be at least 1\n")
-        raise SystemExit(2)
-
-    grants = load(args.grants)
+    # Malformed input must never pass quietly: the reader refuses it (exit 2).
+    grants = S.json_lines(args.grants, GRANT, comments=True)
+    if not grants:
+        raise S.Damaged(f"{args.grants}: contains no grants — an empty ledger would pass "
+                        f"every check while governing nothing")
 
     violations = []
     seen = set()
 
-    for number, grant in grants:
-        missing = [field for field in REQUIRED if field not in grant]
-        if missing:
-            sys.stderr.write(
-                f"autonomy_check: line {number} missing required field(s): {', '.join(missing)}\n"
-            )
-            raise SystemExit(2)
-
+    for grant in grants:
         ident = grant["grant_id"]
         if ident in seen:
-            sys.stderr.write(f"autonomy_check: duplicate grant_id '{ident}' at line {number}\n")
-            raise SystemExit(2)
+            raise S.Damaged(f"{args.grants}: duplicate grant_id '{ident}'")
         seen.add(ident)
-
-        for verdict in (grant.get("evidence") or {}).get("verdicts") or []:
-            if verdict not in KNOWN_VERDICTS:
-                sys.stderr.write(
-                    f"autonomy_check: line {number} has unknown verdict '{verdict}' "
-                    f"(expected one of {', '.join(sorted(KNOWN_VERDICTS))})\n"
-                )
-                raise SystemExit(2)
-
         violations.extend(check_grant(grant, args.min_streak, args.strict))
 
     if violations and not args.quiet:
@@ -236,9 +192,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

@@ -42,9 +42,17 @@ Stdlib only.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-from pathlib import Path
+
+import strict_read as S
+
+# What this script reads. The policy is this skill's own file: closed, each budget a whole number,
+# zero or more (compared with text, a fraction, NaN or infinity, any tree would pass).
+BUDGET = S.whole(0)
+POLICY = S.record(optional={"max_depth": BUDGET, "max_fanout": BUDGET, "max_total": BUDGET})
+# The tree is recorded by the run (or built by extract_spawns.py) and may carry more per node.
+NODE = S.record({"id": S.line}, {"parent": S.nullable(S.line), "agent": S.nullable(S.line)}, open=True)
+TREE = S.record({"nodes": S.list_of(NODE, 1)}, open=True)
 
 
 def die(msg: str) -> "NoReturn":
@@ -52,23 +60,9 @@ def die(msg: str) -> "NoReturn":
     sys.exit(2)
 
 
-def load(path: str, what: str) -> dict:
-    try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read {what} {path}: {exc}")
-    if not isinstance(doc, dict):
-        die(f"{what} must be a JSON object: {path}")
-    return doc
-
-
 def build(nodes: list) -> "tuple[dict, dict]":
-    """Return (parent map, children-count map); validate node shape."""
-    parent: dict[str, "str | None"] = {}
-    for n in nodes:
-        if not isinstance(n, dict) or "id" not in n:
-            die("every node needs an 'id'")
-        parent[n["id"]] = n.get("parent")
+    """Return (parent map, children-count map)."""
+    parent: dict[str, "str | None"] = {n["id"]: n.get("parent") for n in nodes}
     children: dict[str, int] = {}
     for nid, par in parent.items():
         if par is not None:
@@ -149,19 +143,9 @@ def main() -> int:
     ap.add_argument("--candidate", help="pre-spawn admission: parent=<node-id>")
     args = ap.parse_args()
 
-    tree = load(args.tree, "tree")
-    pol = load(args.policy, "policy")
-    nodes = tree.get("nodes")
-    if not isinstance(nodes, list) or not nodes:
-        die("tree has no non-empty 'nodes' list")
-    limits = []
-    for key, default in (("max_depth", 3), ("max_fanout", 5), ("max_total", 20)):
-        value = pol.get(key, default)
-        # A whole number, zero or more. Text, true/false, nan or infinity would let any tree through.
-        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-            die(f"policy {key} must be a whole number, zero or more: {str(value)[:40]!r}")
-        limits.append(value)
-    max_depth, max_fanout, max_total = limits
+    nodes = S.json_file(args.tree, TREE)["nodes"]
+    pol = S.json_file(args.policy, POLICY)
+    max_depth, max_fanout, max_total = pol.get("max_depth", 3), pol.get("max_fanout", 5), pol.get("max_total", 20)
 
     parent, children = build(nodes)
 
@@ -198,9 +182,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

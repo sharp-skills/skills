@@ -13,15 +13,26 @@ Usage:
 Exit codes:
   0  every action is replay-safe
   1  at least one violation
-  2  usage / unreadable input (fail loud, never silently pass)
+  2  usage / unreadable input (fail loud, never silently pass): a missing file, a
+     line that is not a JSON object, or a field this check uses that has the wrong
+     type (ACTION below), named as `file: line N: field: what is wrong`
 
 stdlib only, offline. It inspects the record, not the runtime, so it works for
 any orchestrator that can emit one JSON object per action.
 """
 
 import argparse
-import json
-import sys
+
+import strict_read as S
+
+# One action of the log. An orchestrator records more than this check reads, so other keys are left
+# alone; the keys it does read must be of these kinds. Which of them must be present, and when, is
+# the subject of the check itself (a missing one is a violation, exit 1).
+ACTION = S.record(optional={
+    "session_id": S.line, "action_id": S.line, "kind": S.line, "status": S.line,
+    "side_effects": S.flag, "idempotency_key": S.line, "replay": S.line,
+    "retryable": S.flag, "max_attempts": S.whole(1), "attempts": S.whole(0),
+    "cacheable": S.flag, "cache_key": S.line, "ttl_s": S.whole(1), "on_failure": S.line}, open=True)
 
 # Kinds whose result cannot be reproduced by running them again. On recovery the
 # recorded result must be replayed instead — re-running diverges the session.
@@ -78,7 +89,7 @@ def check(rec, line_no, strict):
 
     # 2. Side-effecting -> idempotency key, or explicitly skipped on replay.
     if is_side_effecting(rec) and status == "ok":
-        if not rec.get("idempotency_key") and rec.get("replay") != "skip":
+        if "idempotency_key" not in rec and rec.get("replay") != "skip":
             out.append(
                 f"{where}: side-effecting action has neither idempotency_key nor "
                 f"replay=skip — recovery would repeat a real-world effect"
@@ -86,22 +97,15 @@ def check(rec, line_no, strict):
 
     # 3. Retries must be bounded, and must not already have overrun.
     if rec.get("retryable") is True:
-        cap = rec.get("max_attempts")
-        if not isinstance(cap, int) or isinstance(cap, bool) or cap < 1:
+        if "max_attempts" not in rec:
             out.append(
                 f"{where}: retryable action without a finite max_attempts — "
                 f"an unbounded retry loop burns budget and never asks the human"
             )
-        else:
-            attempts = rec.get("attempts")
-            if attempts is not None and (not isinstance(attempts, int) or isinstance(attempts, bool) or attempts < 0):
-                out.append(      # text or a fraction cannot be compared with the cap: say so, do not skip it
-                    f"{where}: attempts must be a whole number, got {str(attempts)[:40]!r}"
-                )
-            elif attempts is not None and attempts > cap:
-                out.append(
-                    f"{where}: attempts {attempts} exceeds max_attempts {cap}"
-                )
+        elif rec.get("attempts", 0) > rec["max_attempts"]:
+            out.append(
+                f"{where}: attempts {rec['attempts']} exceeds max_attempts {rec['max_attempts']}"
+            )
 
     # 4. Cache entries need a key and a lifetime; some kinds must never cache.
     if rec.get("cacheable") is True:
@@ -110,10 +114,9 @@ def check(rec, line_no, strict):
                 f"{where}: kind '{kind}' marked cacheable — a human's answer is "
                 f"not shareable across sessions"
             )
-        if not rec.get("cache_key"):
+        if "cache_key" not in rec:
             out.append(f"{where}: cacheable action without a cache_key")
-        ttl = rec.get("ttl_s")
-        if not isinstance(ttl, int) or isinstance(ttl, bool) or ttl <= 0:
+        if "ttl_s" not in rec:
             out.append(
                 f"{where}: cacheable action without a positive ttl_s — a cache "
                 f"entry that never expires is a stale answer waiting to happen"
@@ -122,7 +125,7 @@ def check(rec, line_no, strict):
     # 5. Strict: an action that failed and is not retryable should say what
     #    happens next, so recovery is a decision and not a guess.
     if strict and status == "error" and not rec.get("retryable"):
-        if not rec.get("on_failure"):
+        if "on_failure" not in rec:
             out.append(
                 f"{where}: failed non-retryable action without on_failure — "
                 f"recovery has no instruction (ask_user / abort / compensate)"
@@ -141,30 +144,15 @@ def main():
                     help="print only the summary line")
     args = ap.parse_args()
 
-    try:
-        with open(args.actions, encoding="utf-8") as fh:
-            lines = fh.readlines()
-    except OSError as exc:
-        print(f"cannot read {args.actions}: {exc}", file=sys.stderr)
-        return 2
-
     violations = []
     seen_ids = set()
     checked = 0
 
-    for i, raw in enumerate(lines, 1):
-        raw = raw.strip()
-        if not raw or raw.startswith("#"):
+    text = S.text_file(args.actions)
+    for i, raw in enumerate(text.split("\n"), 1):
+        if not raw.strip() or raw.lstrip().startswith("#"):
             continue
-        try:
-            rec = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            violations.append(f"line {i}: not valid JSON ({exc.msg})")
-            continue
-        if not isinstance(rec, dict):
-            violations.append(f"line {i}: expected an object")
-            continue
-
+        rec = S.json_text(raw, ACTION, f"{args.actions}: line {i}")
         checked += 1
         aid = rec.get("action_id")
         if aid is not None:
@@ -192,9 +180,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

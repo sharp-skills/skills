@@ -28,6 +28,11 @@ import json
 import sys
 from pathlib import Path
 
+import strict_read as S
+
+# A trace event comes from the recorder and carries more than is used here.
+EVENT = S.record(optional={"kind": S.line, "span": S.line, "parent": S.nullable(S.line), "agent": S.line}, open=True)
+
 SPAWN_KINDS = {"trace_start", "step_complete"}
 
 
@@ -50,36 +55,18 @@ def main() -> int:
     kinds = {k.strip() for k in args.kinds.split(",") if k.strip()}
 
     # span id -> node; first agent-turn event for a span wins its agent/parent.
+    # A line that cannot be read may be a spawn. A tree without it would pass the budget check for the
+    # wrong reason, so the reader refuses the whole trace and no tree is written at all.
     nodes: dict[str, dict] = {}
-    order: list[str] = []
-    seen_any = False
-    malformed = 0
-    for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            ev = json.loads(raw)
-        except (ValueError, RecursionError) as exc:
-            print(f"  line {lineno} malformed JSON: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-            malformed += 1
-            continue
-        seen_any = True
-        if ev.get("kind") not in kinds:
-            continue
-        span = ev.get("span")
-        if not span:
-            continue
-        if span not in nodes:
-            nodes[span] = {"id": span, "parent": ev.get("parent"), "agent": ev.get("agent")}
-            order.append(span)
-
-    if malformed:
-        # A line that cannot be read may be a spawn. A tree without it would pass the budget check
-        # for the wrong reason, so no tree is written at all.
-        die(f"{malformed} malformed line(s) in {path}: the trace is damaged, no tree written")
-    if not seen_any:
+    events = S.json_lines(path, EVENT)
+    if not events:
         die(f"no events parsed from {path}")
+    for ev in events:
+        span = ev.get("span")
+        if ev.get("kind") in kinds and span is not None and span not in nodes:
+            nodes[span] = {"id": span, "parent": ev.get("parent"), "agent": ev.get("agent")}
+    order = list(nodes)
+
     if not nodes:
         die(f"no spawn nodes found (looked for kinds {sorted(kinds)}) — is this a trace?")
 
@@ -94,9 +81,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

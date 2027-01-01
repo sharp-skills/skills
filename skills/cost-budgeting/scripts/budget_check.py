@@ -23,10 +23,23 @@ Stdlib only.
 from __future__ import annotations
 
 import argparse
-import json
-import math
 import pathlib
 import sys
+
+import strict_read as S
+
+# What this script reads. The budgets are this skill's own file: closed, so a misspelt limit is an
+# error and not a limit that limits nothing. A limit is a finite number, zero or more.
+LIMIT = S.number(0)
+BUDGETS = S.record(optional={
+    "derived_from": S.document,
+    "run": S.record(optional={"max_total_tokens": LIMIT, "max_steps": LIMIT}),
+    "agents": S.mapping(S.record(optional={"max_input_tokens": LIMIT, "max_output_tokens": LIMIT, "max_steps": LIMIT})),
+    "require_coverage": S.flag})
+# A trace event comes from the recorder and carries more than is used here. A token count is a whole
+# number, zero or more: text, true/false, a fraction or a negative count is not read as 0 or rounded.
+EVENT = S.record(optional={"kind": S.line, "agent": S.line,
+                           "input_tokens": S.whole(0), "output_tokens": S.whole(0)}, open=True)
 
 STRUCTURAL_KINDS = {"trace_start", "trace_end"}
 
@@ -34,40 +47,6 @@ STRUCTURAL_KINDS = {"trace_start", "trace_end"}
 def die(msg: str) -> "NoReturn":
     print(f"error: {msg}", file=sys.stderr)
     sys.exit(2)
-
-
-def is_count(value) -> bool:
-    """A finite number, zero or more. Not text, not true/false, not nan or infinity."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < math.inf
-
-
-AGENT_LIMITS = ("max_input_tokens", "max_output_tokens", "max_steps")
-RUN_LIMITS = ("max_total_tokens", "max_steps")
-
-
-def check_budgets(budgets) -> None:
-    """Every limit is checked for type before it is compared with anything. A limit that is text, nan or
-    infinity would let every run pass, and a misspelt one would limit nothing: both are refused."""
-    if not isinstance(budgets, dict):
-        die("budgets must be a JSON object")
-
-    def limits(found, where: str, known: tuple) -> None:
-        if not isinstance(found, dict):
-            die(f"{where} must be an object of limits")
-        for key, value in found.items():
-            if key.startswith("max_") and key not in known:
-                die(f"{where}: unknown limit {key!r} (known: {', '.join(known)})")
-            if key in known and value is not None and not is_count(value):
-                die(f"{where}: {key} is not a finite number (zero or more): {str(value)[:40]!r}")
-
-    limits(budgets.get("run", {}), "run", RUN_LIMITS)
-    agents = budgets.get("agents", {})
-    if not isinstance(agents, dict):
-        die("agents must be an object of agent: limits")
-    for agent, found in agents.items():
-        limits(found, f"agents.{agent}", AGENT_LIMITS)
-    if not isinstance(budgets.get("require_coverage", False), bool):
-        die("require_coverage must be true or false")
 
 
 def resolve_trace(trace_id: str | None, latest: bool, traces_dir: pathlib.Path) -> pathlib.Path:
@@ -89,26 +68,6 @@ def resolve_trace(trace_id: str | None, latest: bool, traces_dir: pathlib.Path) 
     return p
 
 
-def load_events(path: pathlib.Path) -> list[dict]:
-    events = []
-    try:
-        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if not line.strip():
-                continue
-            try:
-                ev = json.loads(line)
-            except json.JSONDecodeError as exc:
-                die(f"invalid JSON on line {n}: {exc}")
-            if not isinstance(ev, dict):    # skipped in silence, the line's spend would not be counted
-                die(f"line {n} is not a JSON object")
-            events.append(ev)
-    except OSError as exc:
-        die(f"cannot read trace: {exc}")
-    if not events:
-        die(f"trace is empty: {path}")
-    return events
-
-
 def tally(events: list[dict]) -> tuple[dict, int, int]:
     per_agent: dict[str, dict] = {}
     total_tokens = 0
@@ -117,16 +76,10 @@ def tally(events: list[dict]) -> tuple[dict, int, int]:
         if ev.get("kind") in STRUCTURAL_KINDS:
             continue
         steps += 1
-        agent = str(ev.get("agent", "unknown"))
-        a = per_agent.setdefault(agent, {"input": 0, "output": 0, "steps": 0})
+        a = per_agent.setdefault(ev.get("agent", "unknown"), {"input": 0, "output": 0, "steps": 0})
         for key, field in (("input", "input_tokens"), ("output", "output_tokens")):
-            v = ev.get(field)
-            if v is None:           # an event without a count (a tool call, a note) spends nothing
-                continue
-            if not is_count(v):     # text, true/false, nan, infinity, below zero: not counted as 0, refused
-                die(f"{agent}: {field} is not a finite number of tokens (zero or more): {str(v)[:40]!r}")
-            a[key] += int(v)
-            total_tokens += int(v)
+            a[key] += ev.get(field, 0)      # an event without a count (a tool call, a note) spends nothing
+            total_tokens += ev.get(field, 0)
         a["steps"] += 1
     return per_agent, total_tokens, steps
 
@@ -139,17 +92,15 @@ def main() -> int:
     ap.add_argument("--budgets", required=True, help="budgets.json")
     args = ap.parse_args()
 
-    try:
-        budgets = json.loads(pathlib.Path(args.budgets).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read budgets: {exc}")
-    check_budgets(budgets)
-
+    budgets = S.json_file(args.budgets, BUDGETS)
     trace = resolve_trace(args.trace_id, args.latest, pathlib.Path(args.traces_dir))
-    per_agent, total_tokens, steps = tally(load_events(trace))
+    events = S.json_lines(trace, EVENT)
+    if not events:
+        die(f"trace is empty: {trace}")
+    per_agent, total_tokens, steps = tally(events)
 
     overruns: list[str] = []
-    agent_budgets = budgets.get("agents") or {}
+    agent_budgets = budgets.get("agents", {})
 
     print(f"trace: {trace}")
     print(f"{'agent':<20} {'in':>8} {'out':>8} {'steps':>6}   budget verdict")
@@ -158,11 +109,11 @@ def main() -> int:
         verdict = "unbudgeted"
         if b is not None:
             probs = []
-            if b.get("max_input_tokens") is not None and a["input"] > b["max_input_tokens"]:
+            if "max_input_tokens" in b and a["input"] > b["max_input_tokens"]:
                 probs.append(f"input {a['input']}>{b['max_input_tokens']}")
-            if b.get("max_output_tokens") is not None and a["output"] > b["max_output_tokens"]:
+            if "max_output_tokens" in b and a["output"] > b["max_output_tokens"]:
                 probs.append(f"output {a['output']}>{b['max_output_tokens']}")
-            if b.get("max_steps") is not None and a["steps"] > b["max_steps"]:
+            if "max_steps" in b and a["steps"] > b["max_steps"]:
                 probs.append(f"steps {a['steps']}>{b['max_steps']}")
             verdict = "OVER: " + "; ".join(probs) if probs else "ok"
             overruns += [f"{agent}: {p} — near-budget calls are decomposition "
@@ -172,11 +123,11 @@ def main() -> int:
                             f"an unbudgeted agent is an unmetered one")
         print(f"{agent:<20} {a['input']:>8} {a['output']:>8} {a['steps']:>6}   {verdict}")
 
-    run_b = budgets.get("run") or {}
+    run_b = budgets.get("run", {})
     print(f"\nrun total: {total_tokens} tokens, {steps} steps")
-    if run_b.get("max_total_tokens") is not None and total_tokens > run_b["max_total_tokens"]:
+    if "max_total_tokens" in run_b and total_tokens > run_b["max_total_tokens"]:
         overruns.append(f"run: total {total_tokens} > {run_b['max_total_tokens']} tokens")
-    if run_b.get("max_steps") is not None and steps > run_b["max_steps"]:
+    if "max_steps" in run_b and steps > run_b["max_steps"]:
         overruns.append(f"run: {steps} > {run_b['max_steps']} steps")
 
     if overruns:
@@ -189,9 +140,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

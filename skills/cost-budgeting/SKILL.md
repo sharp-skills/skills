@@ -36,7 +36,7 @@ python3 .../budget_check.py --traces-dir .context/traces --latest --budgets budg
 python3 .../budget_check.py my-run-id --budgets budgets.json     # specific run, CI-friendly
 ```
 
-A limit or a token count that is not a finite number (text, `true`, `NaN`, infinity, below zero), or a misspelt `max_...` limit, is bad input (exit 2), never "within budget"; an event without token counts spends nothing.
+`budgets.json` is read against a fixed shape: only the keys shown (`derived_from`, `run`, `agents`, `require_coverage`), every limit a finite number, zero or more. In the trace a token count is a whole number, zero or more. Anything else (text, `true`, `null`, `NaN`, infinity, a fraction such as `1.9` as a count, a negative number, a misspelt key) is bad input (exit 2, named as `file: place: what is wrong`), never "within budget" and never rounded; an event without token counts spends nothing.
 
 The input is the same per-trace JSONL the bundle's flight recorder writes — record with `observability-tracing`, budget-check here, score with `eval-harness`.
 

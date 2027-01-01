@@ -77,10 +77,13 @@ mini-language, or the recovery logic you need will be the thing you cannot expre
 ```sh
 python3 scripts/replay_check.py --actions session.jsonl          # 0 safe / 1 violations / 2 unreadable
 python3 scripts/replay_check.py --actions session.jsonl --strict  # also demand on_failure on dead ends
-sh examples/selftest.sh                                           # 13 assertions over both fixtures
+sh examples/selftest.sh                                           # every case in examples/cases.json
 ```
 
-One JSON object per action; `session_id`, `action_id`, `kind`, `status` are required.
+One JSON object per action; `session_id`, `action_id`, `kind`, `status` are required (a missing one is a
+violation). Extra fields are fine. A field the checker reads that has the wrong type — `attempts` or
+`max_attempts` as text or a fraction, `retryable` as `"true"` — and a line that is not a JSON object are
+bad input (exit 2), never skipped.
 The checker reads the record, not the runtime, so any orchestrator that can emit a line
 per action is supported. See `examples/actions.good.jsonl` for the shape and
 `examples/actions.bad.jsonl` for a plausible-but-unrecoverable log (each line carries

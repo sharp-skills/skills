@@ -41,6 +41,9 @@ One JSON object per line, one record per `(action, resource, principal)`.
 | `review_channel` | for `ask` | `{name, watched}`. `watched` must be literally `true`. |
 | `expires` | `--strict` | Date the grant must be revisited. |
 
+Other fields are allowed and ignored. A listed field of the wrong type (a verdict outside the four, `watched`
+as text, a required field empty or missing) is a config error: exit 2, like a duplicate `grant_id`.
+
 `ignored` is a distinct verdict on purpose. A proposal nobody responded to is not an
 approval, and recording it as one is the most common way a streak becomes fiction.
 

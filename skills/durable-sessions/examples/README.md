@@ -7,7 +7,8 @@ recoverable and one not.
 |---|---|
 | `actions.good.jsonl` | A session that can be replayed: every non-deterministic outcome recorded, side effects keyed or skipped, retries capped, caches scoped and expiring. |
 | `actions.bad.jsonl` | A **plausible** log from a system that works right up until the first crash — not malformed junk. Each line carries `_fails_because` stating the exact failure it encodes. |
-| `selftest.sh` | 13 assertions: the clean log passes, each failure mode is named in the output, `--strict` adds exactly one check, and an unreadable input exits 2 rather than passing quietly. |
+| `cases.json` | Every call the self-test makes: the clean log passes, each failure mode is named in the output, `--strict` adds exactly one check, and an unreadable input or a field of the wrong type exits 2 rather than passing quietly. |
+| `selftest.sh` | Runs the cases (`run_cases.py`). |
 
 Run:
 
