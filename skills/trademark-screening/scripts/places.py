@@ -44,8 +44,11 @@ CLOSED = ("the person declined", "denied by permission", "site refused", "for th
 # The plan's own codes: each stands only on a line where the plan itself wrote it. On a line the plan
 # gave an address to open, neither is a reason for not opening it.
 PLAN_CODES = ("for the person to open", "no address")
-# A ledger written before the codes has four fields, with the reason in the last one. It is still read,
-# in its exact form only: one of these openings, a colon, an explanation.
+# A ledger written before the codes has four fields, with the reason in the last one. It is still read.
+# A web search in it is closed only by the exact form: one of these openings, a colon, an explanation.
+# An address in it takes any stated reason, as it did then: the reason is read and the line is counted
+# among the addresses not opened (too many of them fail the check) unless it has the exact form of a
+# refusal, which closes it.
 OLD_OPENINGS = {"the person declined": "the person declined", "denied by permission": "denied by permission",
                 "site refused": "site refused", "for the person to open": "for the person to open",
                 "no web-search tool": "no tool", "failed twice": "failed twice", "timed out twice": "failed twice"}
@@ -208,11 +211,13 @@ def latin(words):
     return out
 
 
-def idn(label):
+def idn(label, old=False):
     """A domain label in the form the registries store (xn--...), or None if it cannot be one or
-    if the conversion would change the name (the codec folds some letters)."""
-    label = unicodedata.normalize("NFC", label.lower())
-    if "\u00df" in label or "\u03c2" in label:
+    if the conversion would change the name (the codec folds some letters). `old`: as the plan of a
+    ledger written before the codes did it, which gave no such label to a name with one of the two
+    letters below."""
+    label = label if old else unicodedata.normalize("NFC", label.lower())
+    if not old and ("\u00df" in label or "\u03c2" in label):
         # today's rules (IDNA 2008) keep these two letters; Python's codec still turns them into ss and sigma
         if idn(label.replace("\u00df", "s").replace("\u03c2", "\u03c3")) is None:
             return None
@@ -223,7 +228,7 @@ def idn(label):
         back = out.encode("ascii").decode("idna")
     except (UnicodeError, ValueError):
         return None
-    same = unicodedata.normalize("NFC", back) == label
+    same = unicodedata.normalize("NFC", back) == unicodedata.normalize("NFC", label.lower())
     return out if same and re.fullmatch(r"[a-z0-9-]{1,63}", out) else None
 
 
@@ -364,7 +369,7 @@ def plan(name, kind=None, what="", countries=(), stores=None, form=FORM):
         elif lat is not None:
             fill(key, host="".join(lat), tag=bare_tag if plain else ", written without accents")
         if not plain:
-            own = idn(joined)
+            own = idn(joined, old)
             if own:
                 fill(key, host=own, tag=", in the name's own letters (%s)" % joined)
             elif lat is None or not old:       # the older plan left this line out when a Latin spelling stood above it
@@ -413,7 +418,7 @@ def plan(name, kind=None, what="", countries=(), stores=None, form=FORM):
     domain("rdap_com")
     if "uk" in countries:
         domain("rdap_uk")
-    site = "".join(lat) if lat is not None else idn(joined)
+    site = "".join(lat) if lat is not None else idn(joined, old)
     if site and len(site) > 63:
         too_long("site")
     elif site:
@@ -654,11 +659,6 @@ def verify(ledger_path, report_path=None):
                                 % (where, r["code"] or "-", " / ".join(c for c in CODES if c not in PLAN_CODES)))
             elif not r["coded"] and not r["seen"]:
                 problems.append("%s is 'not checked' with no reason. Write why in the last field." % where)
-            elif not r["coded"] and stated(r) is None and (r["place"], r["address"]) not in own:
-                problems.append("%s is 'not checked', but its reason is not in the form of a ledger without the code "
-                                "field: one of %s, then a colon and what happened. Any other wording is read as work "
-                                "left undone: open the address now, or write what happened in that form."
-                                % (where, ", ".join("'%s'" % o for o in OLD_OPENINGS)))
         else:
             none.append(r)
     is_web = lambda r: r["place"].lower().startswith("web search")
@@ -676,7 +676,7 @@ def verify(ledger_path, report_path=None):
                             "refused (403, 429, robot check: do not retry), or there is no web-search tool, or the search "
                             "failed, was run again and failed again. Say so with a code in the fourth field. For a web "
                             "search the codes are: %s. In a ledger without the code field the last field must be one of "
-                            "%s, then a colon and what happened. Any other wording is read as work left undone. Never "
+                            "%s, then a colon and what happened. On a web search any other wording is read as work left undone. Never "
                             "write a code for something that did not happen.\n"
                             "      (only if this session has no web-search and no page-fetch tool at all, add the "
                             "ledger line: %s | - | - | - | this session has no web search and no page fetch)"
