@@ -15,7 +15,7 @@
   },
   "default_template": "full",
   "template_keywords": [
-    ["content",      "(blogs?|articles?|posts?|newsletters?|контент\\w*|стать\\w*|пост(ы|а|ов)?)"],
+    ["content",      "(blogs?|articles?|posts?|newsletters?|контент\\w*|стат(ь[яиюеё]\\w*|ей)|пост(ы|а|ов)?)"],
     ["website",      "(websites?|landing|homepage|сайт\\w*|лендинг\\w*)"],
     ["code-utility", "(functions?|utilit(y|ies)|helpers?|snippets?|функци\\w*|утилит\\w*)"],
     ["feature",      "(features?|apis?|endpoints?|integrations?|фич\\w*|интеграци\\w*)"]

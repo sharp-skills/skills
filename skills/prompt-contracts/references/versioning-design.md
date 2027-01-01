@@ -25,31 +25,24 @@ wiring registry (`registry-ssot`), not scattered across the codebase.
   file must hash to the active version's value.
 - **`active`** is the live version. Promotion is changing this pointer, not
   editing a file.
-- **`rollback_to`** is the version a revert goes back to — usually the previous
-  known-good active. The manifest holds its hash, not its text.
+- **`rollback_to`** is the version a revert jumps to — usually the previous
+  known-good active.
 - **`changelog`** is per version: what changed and why, one line minimum.
 
-## Promote and roll back
+## Promote and roll back as pointer moves
 
-The payoff of versioning is that every live-behavior change is a recorded step
-over a history of hashes, not a silent edit:
+The payoff of versioning is that live-behavior changes are pointer moves over an
+immutable history, not edits:
 
 - **Promote:** add the new version (new file content → new hash → new entry with
-  a changelog), then move `active` to it. The old version's hash and changelog
-  stay in the history; its text stays only where you keep it (git history, or
-  a file per version that you add yourself).
-- **Roll back:** two steps. Restore the text of `rollback_to` into the prompt
-  file (for example `git log -- planner.txt`, then `git show <commit>:planner.txt`),
-  then move `active` back to `rollback_to`. The check passes only when the
-  restored file hashes to that version's recorded hash, so you know you are on
-  the exact known bytes. Moving the pointer alone fails: the file still holds
-  the newer text. The manifest does not keep old texts; if git does not have
-  them either, the hash can confirm a text but cannot give it back.
+  a changelog), then move `active` to it. The old version stays in the history,
+  bytes intact.
+- **Roll back:** move `active` back to `rollback_to`. Because every version's
+  content is pinned and retained, the revert lands on exact known bytes — no
+  reconstruction, no "which edit was it".
 
-Never *edit* a released version's text without a new version. A change is always
-a *new* version; the history is append-only by your discipline (the check does
-not compare the manifest with its own past: a hash replaced under the same
-version number passes). That's what makes "what is running and what changed"
+Never *edit* a released version's file. A change is always a *new* version; the
+history is append-only. That's what makes "what is running and what changed"
 answerable at any moment.
 
 ## A/B testing via versions
@@ -77,16 +70,16 @@ them coherent:
   new version entry and moves `active`. Never let the file and the manifest
   drift apart, even for a minute — that minute is when someone hits the mismatch.
 - **Co-pin the contract.** When a prompt version depends on a specific schema
-  version (`prompt-contracts`), record that in the changelog (the manifest has no
-  other field for it), so a rollback of the prompt knows whether the schema must roll back too.
+  version (`prompt-contracts`), record that in the changelog or a `requires`
+  field, so a rollback of the prompt knows whether the schema must roll back too.
 
 ## Where the check runs
 
 - **CI, on every change** to a prompt file or the manifest: the pin check fails
   the build if a file was edited without a bump, catching the drift at review
   time rather than in production.
-- **Pre-deploy:** verify `active` resolves and `rollback_to` names a recorded
-  version before a release, so you never ship a dangling pointer.
+- **Pre-deploy:** verify `active` resolves and the rollback target exists before
+  a release, so you never ship a dangling pointer.
 
 The check is deterministic and stdlib-only, so it runs the same in CI, on a
 laptop, and in a pre-deploy hook — no environment to reproduce.

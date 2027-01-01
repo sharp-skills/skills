@@ -199,7 +199,8 @@ def cmd_render(trace_id: str, traces_dir: Path, verbose: bool = False) -> int:
         parent  = e.get("parent") or ""
         error   = e.get("error")
 
-        agents_seen.add(agent)
+        if e.get("agent"):          # "?" stands for an event that names none
+            agents_seen.add(agent)
         if tool:
             tools_seen.add(tool)
         total_in  += in_t

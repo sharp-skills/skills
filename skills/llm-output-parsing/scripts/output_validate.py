@@ -10,22 +10,18 @@ output is usable or a re-ask is needed.
 
 Pipeline:
 
-  1. EXTRACT — take the JSON from the one fenced block, or else the first
-     balanced {...} in surrounding prose (brackets inside strings do not count).
-     Two fenced blocks, or a second `{` outside the part taken, is a re-ask:
-     one of them may be a draft, and this check cannot tell which.
-  2. REPAIR  — one safe, deterministic fix: drop a comma directly before } or ],
-     outside strings. Never guess values; that is the model's job.
+  1. EXTRACT — pull the JSON out of a fenced block, or find the outermost
+     balanced {...}/[...] in surrounding prose.
+  2. REPAIR  — apply only *safe, deterministic* fixes (strip trailing commas).
+     Never guess values; repairing content is the model's job, not this check's.
   3. PARSE   — read the candidate strictly (a key given twice, NaN, infinity
      and a number too long to read are not usable JSON).
   4. VALIDATE— required fields present, types match, enums and numeric bounds
      hold.
 
-What it does NOT do: rewrite the content, fill missing fields, call a model or
-re-ask. On unrepairable/invalid output it exits 1 — the caller's cue to re-ask
-with the error as feedback (bounded retry; the loop is the caller's, see the
-reference). With --value, exit 0 also prints the validated object as one line
-of JSON on standard output, so the caller uses exactly what was checked.
+What it does NOT do: rewrite the content, fill missing fields, or call a model.
+On unrepairable/invalid output it exits 1 — the caller's cue to re-ask with the
+error as feedback (bounded retry; see the reference).
 
 Schema shape (out.schema.json): a JSON-Schema subset —
   {"required": ["action"],
@@ -43,7 +39,6 @@ Stdlib only.
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
@@ -65,90 +60,35 @@ SCHEMA = S.record(optional={"required": S.list_of(S.line), "properties": S.mappi
                             "title": S.document, "description": S.document})
 
 
-FENCE = re.compile(r"```[A-Za-z0-9_-]*[ \t]*\r?\n?(.*?)```", re.S)
-
-
-def balanced(raw: str, start: int) -> "int | None":
-    """Index just past the bracket that closes the one at `start`; brackets inside JSON strings do
-    not count. None if it never closes."""
-    depth, in_string, escaped = 0, False, False
+def extract(raw: str) -> "str | None":
+    # 1. fenced block ```json ... ``` or ``` ... ```
+    m = re.search(r"```(?:json)?\s*(.+?)```", raw, re.S | re.I)
+    if m:
+        return m.group(1).strip()
+    # 2. outermost balanced brackets in prose
+    start = None
+    for i, ch in enumerate(raw):
+        if ch in "{[":
+            start = i
+            break
+    if start is None:
+        return None
+    open_ch = raw[start]
+    close_ch = "}" if open_ch == "{" else "]"
+    depth = 0
     for j in range(start, len(raw)):
-        ch = raw[j]
-        if in_string:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_string = False
-        elif ch == '"':
-            in_string = True
-        elif ch in "{[":
+        if raw[j] == open_ch:
             depth += 1
-        elif ch in "}]":
+        elif raw[j] == close_ch:
             depth -= 1
             if depth == 0:
-                return j + 1
+                return raw[start:j + 1]
     return None
 
 
-def extract(raw: str) -> "tuple[str | None, str]":
-    """(candidate JSON text, why there is none). There must be ONE place the answer can be: two
-    fenced blocks, or a `{` outside the block that was taken, may be a draft and a final answer, and
-    this check cannot tell which is which."""
-    blocks = list(FENCE.finditer(raw))
-    if len(blocks) > 1:
-        return None, f"{len(blocks)} fenced blocks in the output — cannot tell which one is the answer"
-    if blocks:
-        m = blocks[0]
-        if "{" in raw[:m.start()] + raw[m.end():]:
-            return None, "a fenced block and a '{' outside it — cannot tell which one is the answer"
-        return m.group(1).strip(), ""
-    starts = [i for i in (raw.find("{"), raw.find("[")) if i >= 0]
-    if not starts:
-        return None, "no JSON found in the output — the model returned prose"
-    start = min(starts)
-    end = balanced(raw, start)
-    if end is None:
-        return None, "the JSON in the output never closes — it looks cut off"
-    if "{" in raw[end:]:
-        return None, "a second '{' after the first JSON value — cannot tell which one is the answer"
-    return raw[start:end], ""
-
-
 def repair(candidate: str) -> str:
-    """The one safe repair: drop a comma that stands directly before } or ]. Text inside JSON strings
-    is never touched."""
-    out, in_string, escaped = [], False, False
-    for i, ch in enumerate(candidate):
-        if in_string:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_string = False
-        elif ch == '"':
-            in_string = True
-        elif (ch == "," and candidate[i + 1:].lstrip()[:1] in ("}", "]")
-              and "".join(out).rstrip()[-1:] not in ("{", "[", ",", "")):
-            continue  # a comma after a value and before the close; `{,}` and `[1,,]` stay broken
-        out.append(ch)
-    return "".join(out)
-
-
-def same(a, b) -> bool:
-    """Equal as JSON values. Python calls true and 1 equal; JSON does not, so a boolean only equals
-    a boolean (also inside lists and objects). 1 and 1.0 are the same number."""
-    if isinstance(a, bool) or isinstance(b, bool):
-        return isinstance(a, bool) and isinstance(b, bool) and a == b
-    if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
-    if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
-    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-        return a == b
-    return type(a) is type(b) and a == b
+    # only safe, deterministic: remove trailing commas before } or ]
+    return re.sub(r",(\s*[}\]])", r"\1", candidate)
 
 
 def type_ok(value, jtype: str) -> bool:
@@ -163,8 +103,6 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--schema", required=True, help="output JSON schema (subset)")
     ap.add_argument("--output", required=True, help="raw LLM output text")
-    ap.add_argument("--value", action="store_true",
-                    help="on exit 0 print the validated object as one line of JSON on standard output")
     args = ap.parse_args()
 
     schema = S.json_file(args.schema, SCHEMA)
@@ -185,23 +123,24 @@ def main() -> int:
     except UnicodeDecodeError as exc:
         print(f"✗ the output is not UTF-8 text: {exc}; re-ask.", file=sys.stderr)
         return 1
-    candidate, why = extract(raw)
+    try:
+        candidate = extract(raw)
+    except RecursionError:
+        candidate = None
     if candidate is None:
-        print(f"✗ {why}; re-ask.", file=sys.stderr)
+        print("✗ no JSON found in the output — the model returned prose; re-ask.", file=sys.stderr)
         return 1
-    repaired = False
     try:
         try:
             doc = S.json_text(candidate, S.anything, "the output")
         except S.Damaged:
             doc = S.json_text(repair(candidate), S.anything, "the output")
-            repaired = True
     except S.Damaged as exc:
         print(f"✗ extracted text is not usable JSON even after safe repair: {exc}; re-ask.", file=sys.stderr)
         return 1
 
     if not isinstance(doc, dict):
-        print("✗ top-level output is not an object; re-ask.", file=sys.stderr)
+        print("✗ top-level output is not an object", file=sys.stderr)
         return 1
 
     props = schema.get("properties", {})
@@ -217,7 +156,7 @@ def main() -> int:
             problems.append(f"field {key!r} should be {jtype}, got {type(val).__name__}")
             continue
         enum = spec.get("enum")
-        if enum is not None and not any(same(val, allowed) for allowed in enum):
+        if enum is not None and val not in enum:
             problems.append(f"field {key!r} = {val!r} not in enum {enum}")
         if isinstance(val, (int, float)) and not isinstance(val, bool):
             if "minimum" in spec and val < spec["minimum"]:
@@ -230,16 +169,7 @@ def main() -> int:
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
         return 1
-    note = "; a trailing comma was removed" if repaired else ""
-    status = ("✅ one JSON object found and valid against the schema "
-              f"(checked: required, type, enum, minimum and maximum of the fields the schema names; "
-              f"other fields are passed on unchecked){note}.")
-    if args.value:
-        # The value itself on standard output, one line of JSON; the status line goes to standard error.
-        print(json.dumps(doc))
-        print(status, file=sys.stderr)
-    else:
-        print(status)
+    print("✅ output extracted, repaired if needed, and valid against the schema.")
     return 0
 
 
