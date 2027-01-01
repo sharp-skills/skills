@@ -1,8 +1,10 @@
 ---
 name: prompt-contracts
 description: >-
-  Keep a multi-agent system's agent prompts, output JSON schemas, and routing registry aligned as one enforced contract — no layer silently teaches or accepts a status the router will reject — and keep each prompt under real change control: pinned by content hash, changelogged, rollback-ready. Use this when a run dies in a reject/retry loop on a "valid-looking" output, when schemas or prompts drift from the registry, when a prompt's reference example contradicts the schema, before flipping a contract from warn to enforce, or when a prompt edited in place makes a regression untraceable to a version.
+  Check that a multi-agent system's agent prompts, output JSON schemas, and routing registry agree on status names — a static check for a schema that lists, or a prompt that writes down in one of two plain forms, a status the router will reject — and keep each prompt under change control: pinned by content hash, changelogged, with a named rollback version. Use this when a run dies in a reject/retry loop on a "valid-looking" output, when schemas or prompts drift from the registry, when a prompt's reference example contradicts the schema, before flipping a contract from warn to enforce, or when a prompt edited in place makes a regression untraceable to a version.
 license: Apache-2.0
+metadata:
+  version: "1.1.0"
 ---
 
 # Prompt Contracts for Multi-Agent Pipelines
@@ -19,7 +21,7 @@ This skill exists because of a production incident: the first live run of a mult
 - You are about to flip a soft contract (log-and-warn) to hard enforcement and need to know the prompts won't fight the gate.
 - You inherited a pipeline and want to know whether its three layers still agree.
 
-Do not use this as a substitute for output validation at runtime. The contract check is static: it guarantees the layers *agree*, not that the model will comply. Keep the runtime gate; this skill makes sure the gate and the prompts are on the same side.
+Do not use this as a substitute for output validation at runtime. The contract check is static and looks at one field, `status`: it finds disagreement in the forms it reads (the table under "What this check reads"), not that the model will comply. Keep the runtime gate; this skill helps keep the gate and the prompts on the same side.
 
 ## The contract rule
 
@@ -36,43 +38,74 @@ Concretely, for every non-observer agent:
 
 | Resource | Action | Why |
 |---|---|---|
-| `scripts/contract_check.py` | **RUN** | Static contract check across registry, schemas, and prompts; CI-friendly exit codes. |
-| `scripts/prompt_version_check.py` | **RUN** | Versioning: prompt on-disk hash matches its active version's pin, active resolves, every version has a changelog, rollback target exists. |
+| `scripts/contract_check.py` | **RUN** | Static check of status names in schemas and prompts against the registry, in the forms of the table below; CI-friendly exit codes. |
+| `scripts/prompt_version_check.py` | **RUN** | Versioning: prompt on-disk hash matches its active version's pin, active resolves, every version has a changelog, `rollback_to` (if given) names a recorded version. |
 | `references/failure-catalog.md` | **READ** | The real drift incidents this skill encodes — what leaked past naive checks and why. |
 | `references/config.md` | **READ** | The JSON config shape: how to map your registry, schemas, prompts, and exemptions. |
 | `references/versioning-design.md` | **READ** | The version manifest shape, promotion/rollback flow, A/B via versions, and how prompt versions ride with the code that reads them. |
-| `examples/selftest.sh` | **RUN** | Proves the contract checker AND the versioning checker on shipped fixtures with planted incidents (exits 0 / 1 / 2). |
+| `examples/selftest.sh` | **RUN** | Runs the contract checker AND the versioning checker on shipped fixtures with planted incidents (exits 0 / 1 / 2). |
 
-Start with help:
+The commands below are run from this skill's folder: `.claude/skills/prompt-contracts` after the README installation (or your agent's skills directory), `skills/prompt-contracts` in a clone of the repository. From elsewhere, put that folder in front of `scripts/`, and give `--config` and `--manifest` the path to your own file.
+
+Start with help (it prints the table of what is read):
 
 ```bash
-python3 multi-agent-engineering/prompt-contracts/scripts/contract_check.py --help
+python3 scripts/contract_check.py --help
 ```
 
-Run against a config:
+Run against a config (the shipped example; use the path to your own):
 
 ```bash
-python3 multi-agent-engineering/prompt-contracts/scripts/contract_check.py --config contract-config.json
+python3 scripts/contract_check.py --config examples/config.clean.json
 ```
 
-Fail CI on any violation:
+Fail CI on a violation:
 
 ```bash
-python3 multi-agent-engineering/prompt-contracts/scripts/contract_check.py --config contract-config.json && echo OK
+python3 scripts/contract_check.py --config examples/config.clean.json && echo OK
 ```
 
 Check prompt versioning (pins, changelog, rollback):
 
 ```bash
-python3 multi-agent-engineering/prompt-contracts/scripts/prompt_version_check.py --manifest prompts.json
+python3 scripts/prompt_version_check.py --manifest examples/versioning/prompts.good.json
 ```
 
-## What the checker enforces
+## What this check reads
 
-1. **Enum subset (schemas).** For each agent, collect every `status` enum/const in its output schema — **recursively through `oneOf` / `anyOf` / `allOf`** — and require each value to be allowed by the registry. Recursion is not optional: in production, a forbidden `["SUCCESS"]` sat inside a `oneOf` branch and escaped a top-level-only check for weeks.
-2. **Prompt exemplars.** Scan each agent's prompt files for taught status literals (`"status": "X"` in JSON examples and `status: X` in text) and require the same subset rule. Prompts teach by example more strongly than by instruction; a stale example beats a correct rule.
-3. **Explicit wiring.** The config maps agents to schemas and prompts explicitly. This is a deliberate design choice: a previous version derived the mapping by transforming IDs between layers, and one agent whose alias didn't match was silently skipped — a fail-open hole found only by audit. Explicit maps fail loudly (`unknown agent`, `missing file`) instead of silently checking nothing.
-4. **Named exemptions only.** Observer/ack agents are listed in the config; anything not listed is checked.
+This table is the whole promise (`--help` prints the same). A status written another way is not compared.
+
+| | Where | Form | Example |
+|---|---|---|---|
+| S1 | schema | `properties.status.enum` | `{"properties": {"status": {"enum": ["BA_COMPLETE"]}}}` |
+| S2 | schema | `properties.status.const` | `{"properties": {"status": {"const": "BA_COMPLETE"}}}` |
+| S3 | schema | variants of the output: `oneOf` / `anyOf` / `allOf`, `if` / `then` / `else`, `dependentSchemas`; each part is read like the schema | `{"oneOf": [{"properties": {"status": {"enum": ["SUCCESS"]}}}]}` |
+| S4 | schema | `definitions` / `$defs`; each entry is read like the schema | `{"$defs": {"Done": {"properties": {"status": {"const": "SUCCESS"}}}}}` |
+| S5 | schema | variants inside the status itself (`oneOf` / `anyOf` / `allOf`, `if` / `then` / `else`) | `"status": {"anyOf": [{"const": "A"}, {"enum": ["B"]}]}` |
+| S6 | schema | `$ref` to a place in the same file, or in another file by relative path counted from the schema file's folder | `"status": {"$ref": "#/$defs/Status"}`, `{"$ref": "common.json#/definitions/Out"}` |
+| S7 | schema | a listed value that is not text is a violation: it cannot be a routing event | `"enum": ["BA_COMPLETE", null]` |
+| P1 | prompt | `status: NAME` or `status = NAME` | `On failure emit status: PIPELINE_FAILED.` |
+| P2 | prompt | `"status": "NAME"`, the key and the name in `"` or `'` | `{"status": "BA_COMPLETE", "confidence": 82}` |
+| R1 | registry | each agent of the registry is mapped under `agents` or named in `exempt` (not looked at with `--agent`) | an agent left out: exit 2 |
+
+`NAME` is a capital letter followed by two or more capitals, digits or `_`. `status` is in lower case and may end a longer word (`exit_status: FAILED`); a quoted name stands directly between its quotes. The prompt search goes line by line and does not understand the prompt.
+
+What is outside the table, and what the program does about it:
+
+- **NOT READ: listed, and the exit code does not change.** A prompt line where the letters "status" stand (in any case) in another form: `**status:** SUCCESS`, `Set status to SUCCESS`, `status: success`, `Status: SUCCESS`, `status: OK`, `"status": "<one of your events>"`, `status: "BA_COMPLETE "`. A prompt line where more capitals follow the name that was read: in `status: BA_COMPLETE | SUCCESS` only `BA_COMPLETE` is compared. A prompt or schema file in which nothing was read. In a schema, at a place that is read: `patternProperties`, a schema under `additionalProperties` / `unevaluatedProperties`, an `enum`/`const` of whole outputs. Read these lines yourself: the check did not.
+- **NOT CHECKED: listed, exit 2.** A reference that cannot be followed: a URL, an anchor, a file that is not there, `$dynamicRef`, `$recursiveRef`. `$id` is not read: it does not change where a reference is looked for. A reference is taken as written: `%20` and other percent codes in it are not decoded, so avoid them in the names of definitions.
+- **Not seen at all.** A status on a prompt line without the letters "status" (a list under a heading, a status described in words); statuses of array items and inside other properties of a schema; statuses under `not`.
+
+What version 1.0 of the prompt search found is still found: a name is compared also where it is cut from a longer word, or the quotes do not pair, or it stands on the next line (`status: SUCCESSful` gives `SUCCESS`), and that line is listed as NOT READ as well.
+
+Changed since 1.0, on purpose: S5, S6, S7, `if`/`then`/`else` and `dependentSchemas` are new, so a schema that passed may now fail; a reference that cannot be followed, or one that points to nothing in its file, now ends the run with exit 2 where it was passed over; `true` or `false` in place of a status schema lists nothing (1.0 ended with exit 2); a registry agent the config leaves out, and a mapped agent with neither schema nor prompts, are exit 2.
+
+Two more rules of the wiring:
+
+- **Explicit wiring.** The config maps agents to schemas and prompts explicitly. This is a deliberate design choice: a previous version derived the mapping by transforming IDs between layers, and one agent whose alias didn't match was silently skipped — a fail-open hole found only by audit. Explicit maps fail loudly (`unknown agent`, `missing file`) instead of silently checking nothing.
+- **Named exemptions only.** Observer/ack agents are listed in the config under `exempt`. `exempt` takes config ids and registry ids; an agent named either way is skipped whole, with whatever schema or prompts it is mapped to.
+
+Exit 0 means: no forbidden status among the names read in the forms of the table. It does not mean the prompts cannot teach one; the success line says how many names were read and how many places are listed as NOT READ.
 
 ## Repair procedure (when the checker fails)
 
@@ -84,12 +117,12 @@ python3 multi-agent-engineering/prompt-contracts/scripts/prompt_version_check.py
 
 ## Versioning: the same rigor for the prompt you *change*
 
-Contracts keep the prompt you *have* aligned with the registry. But the prompt is the most load-bearing configuration in the system and the least likely to be under real change control: it gets edited in the file, in place, on a Tuesday, and every run's behavior shifts with no version, no changelog, no way back — so when a run regresses, the first question, *did the prompt change?*, has no answer. `scripts/prompt_version_check.py` closes that gap by treating each prompt as a **released artifact**, with four guarantees:
+Contracts keep the prompt you *have* aligned with the registry. But the prompt is the most load-bearing configuration in the system and the least likely to be under real change control: it gets edited in the file, in place, on a Tuesday, and every run's behavior shifts with no version, no changelog, no way back — so when a run regresses, the first question, *did the prompt change?*, has no answer. `scripts/prompt_version_check.py` narrows that gap by treating each prompt as a **released artifact**, with four checks:
 
-1. **Pinned by content hash.** The on-disk prompt's hash must equal the hash recorded for its active version. A mismatch means the file was edited without a version bump — the exact silent drift that makes regressions unattributable. **A version number is a claim; a content hash is a fact** — pin the bytes so the number can't lie.
+1. **Pinned by content hash.** The on-disk prompt's hash must equal the hash recorded for its active version. A mismatch means the file was edited without a version bump — the exact silent drift that makes regressions unattributable. **A version number is a claim; a content hash is a fact** — pin the bytes, and review any changed hash: the check compares the file with the hash in the manifest, so a hash replaced under the same version number passes.
 2. **Active resolves.** The version marked live actually exists in the history — no dangling pointer to a prompt no record describes.
 3. **Changelog per version.** Every version says *what changed and why*. "v3" tells you nothing; "v3: forbid inventing files after the hallucinated-path incident" tells the next person whether to trust it.
-4. **Rollback target exists.** `rollback_to` points at a real prior version, so a regression at 2am is a one-pointer revert, not an archaeology dig.
+4. **Rollback target is recorded.** If given, `rollback_to` names a version in the history. The manifest keeps hashes, not old texts: to roll back, restore that version's text from git (its recorded hash tells you that you found the right one) and move `active`. Moving the pointer alone fails the pin check. A missing `rollback_to`, or one equal to `active`, is not reported.
 
 Contracts and versioning are the two halves of **prompt governance**: contracts check the prompt is *sound* (it agrees with the registry today); versioning checks it is *governed* (you know which version is live, what changed, and how to revert). Wire both in CI on any change to a prompt.
 
@@ -102,18 +135,19 @@ Contracts and versioning are the two halves of **prompt governance**: contracts 
 - **Exempting agents implicitly.** "The check skips what it can't map" is how fail-open holes are born. Exemptions must be a named list.
 - **Keeping the relaxed shim.** Temporary supersets become permanent unless deletion is part of the incident's definition of done.
 - **Editing the prompt file in place (versioning).** The default failure; the content-hash pin exists precisely to make it a red build instead of silent drift. Bump the version, don't overwrite.
-- **A version number people bump by hand.** It drifts the moment someone forgets. Pin the *content* so the number can't lie; an empty or cosmetic changelog ("update") is the same failure one layer up.
+- **A version number people bump by hand.** It drifts the moment someone forgets. Pin the *content* so a changed file is noticed; an empty or cosmetic changelog ("update") is the same failure one layer up.
 
 ## Verification checklist
 
 - [ ] `sh examples/selftest.sh` passes — contract (clean → 0, planted `oneOf` + prompt-example violations → 1, empty glob → 2) AND versioning (well-versioned → 0, edit-in-place/empty-changelog/dangling-rollback/missing-active → 1, missing manifest → 2).
-- [ ] `python3 .../contract_check.py --help` works.
-- [ ] Each live prompt is pinned by content hash to its active version, with a changelog and a resolvable rollback target.
-- [ ] The config maps every non-observer agent to its schema and prompt files (checker reports counts).
+- [ ] `python3 scripts/contract_check.py --help` works (from the skill's folder).
+- [ ] Each live prompt is pinned by content hash to its active version, with a changelog and a recorded rollback version whose text is still in git.
+- [ ] The config maps each non-observer agent to its schema and prompt files (an agent of the registry left out is exit 2).
 - [ ] A deliberately planted forbidden status in a `oneOf` branch is caught (exit 1).
 - [ ] A deliberately planted `"status": "BOGUS"` inside a prompt's worked example is caught (exit 1).
 - [ ] Missing files or unparseable JSON exit 2, not 0.
 - [ ] CI runs the checker on every change to prompts, schemas, or the registry.
+- [ ] The places the run lists as NOT READ have been read by a person once; statuses written there are outside this check.
 
 ## Related skills in this bundle
 
