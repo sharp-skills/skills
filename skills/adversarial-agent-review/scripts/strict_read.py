@@ -9,11 +9,11 @@ exit 2.
 Reading:   json_file, json_text, json_lines, csv_file, text_file; option() for a command-line number.
            Refused before any shape is looked at: a key given twice, NaN and infinity (also 1e999),
            bytes that are not UTF-8, nesting too deep, a number too long to read.
-Shapes:    line (non-empty text on one line, no control characters), document (any text),
+Shapes:    line (text on one line that is not blank, no control characters), document (any text),
            whole(least, most), number(least, most) (finite; true/false is not a number), flag,
            choice(...), pattern (must compile), path_glob, relative_glob, list_of(shape),
            pair(a, b), mapping(shape), record(required, optional, open=False), nullable(shape),
-           one_of(...), anything.
+           one_of(...), anything; table(columns, row) for a CSV file.
            A key a record does not declare is an error, unless the record is open: then it is kept
            as it is, and the declared keys are still checked.
 
@@ -40,6 +40,13 @@ def _no(place, what):
     raise Damaged("%s: %s" % (place, what) if place else what)
 
 
+def _shown(value):
+    try:
+        return json.dumps(value)[:60]
+    except (TypeError, ValueError):
+        return "a value of another kind"
+
+
 def _in(place, key):
     return "%s.%s" % (place, key) if place else str(key)
 
@@ -50,8 +57,10 @@ class Shape:
 
 
 class _Line(Shape):
+    blank_allowed = False
+
     def __call__(self, value, place=""):
-        if not isinstance(value, str) or not value or CONTROL.search(value):
+        if not isinstance(value, str) or not value or CONTROL.search(value) or not (self.blank_allowed or value.strip()):
             _no(place, "must be non-empty text on one line, without control characters")
         return value
 
@@ -101,17 +110,19 @@ class choice(Shape):
 
     def __call__(self, value, place=""):
         if not any(type(value) is type(v) and value == v for v in self.values):
-            _no(place, "must be one of: %s" % ", ".join(json.dumps(v) for v in self.values))
+            _no(place, "is %s, which is not one of: %s" % (_shown(value), ", ".join(json.dumps(v) for v in self.values)))
         return value
 
 
 class _Pattern(_Line):
+    blank_allowed = True        # a space is a pattern
+
     def __call__(self, value, place=""):
         _Line.__call__(self, value, place)
         try:
             re.compile(value)
-        except (re.error, OverflowError, RecursionError) as exc:
-            _no(place, "is not a pattern that compiles: %s" % exc)
+        except Exception as exc:        # re.error, and whatever else a pattern too big to build raises
+            _no(place, "is not a pattern that compiles: %s: %s" % (type(exc).__name__, str(exc)[:100]))
         return value
 
 
@@ -233,8 +244,10 @@ def json_text(text, shape, name):
         raise Damaged("%s: %s" % (name, exc)) from None
     except RecursionError:
         raise Damaged("%s: nested too deep to be read" % name) from None
-    except ValueError as exc:
+    except json.JSONDecodeError as exc:
         raise Damaged("%s: not valid JSON: %s" % (name, str(exc)[:200])) from None
+    except Exception as exc:        # nothing a value makes a shape raise may leave here as anything but damage
+        raise Damaged("%s: cannot be read: %s: %s" % (name, type(exc).__name__, str(exc)[:200])) from None
 
 
 def text_file(path, name=None):
@@ -245,8 +258,8 @@ def text_file(path, name=None):
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise Damaged("%s: not UTF-8 text: %s" % (name, exc)) from None
-    except OSError as exc:
-        raise Damaged("%s: cannot be read: %s" % (name, exc.strerror or exc)) from None
+    except (OSError, ValueError) as exc:       # ValueError: a name no file can have
+        raise Damaged("%s: cannot be read: %s" % (name, getattr(exc, "strerror", None) or exc)) from None
 
 
 def json_file(path, shape, name=None):
@@ -263,10 +276,20 @@ def json_lines(path, shape, name=None, comments=False):
             if text.strip() and not (comments and text.lstrip().startswith("#"))]
 
 
+class table(Shape):
+    """The shape of a CSV file: its exact columns and, if given, the shape of a row ({column: cell},
+    every cell text). A skill may give a shape of its own for the row, for rules across cells."""
+    def __init__(self, columns, row=None):
+        self.columns, self.row = tuple(columns), row
+
+
 def csv_file(path, columns, name=None):
     """The rows under the heading, each as {column: cell}. The heading must be exactly `columns`, every
-    row must have exactly that many cells, a quote must be closed and no cell may hold a line break."""
+    row must have exactly that many cells, a quote must be closed and no cell may hold a line break.
+    `columns` may be a table: then every row must also match its row shape."""
     name = name or str(path)
+    row_shape = columns.row if isinstance(columns, table) else None
+    columns = columns.columns if isinstance(columns, table) else columns
     rows = []
     try:
         reader = csv.reader(io.StringIO(text_file(path, name), newline=""), strict=True)
@@ -278,7 +301,15 @@ def csv_file(path, columns, name=None):
                 raise Damaged("%s: the heading must be exactly: %s" % (where, ",".join(columns)))
             if len(cells) != len(columns):
                 raise Damaged("%s: %d cells where %d are expected" % (where, len(cells), len(columns)))
-            rows.append(dict(zip(columns, cells), line=reader.line_num))
+            row = dict(zip(columns, cells))
+            if rows and row_shape:
+                try:
+                    row = dict(row_shape(row, ""))
+                except Damaged as exc:
+                    raise Damaged("%s: %s" % (where, exc)) from None
+                except Exception as exc:        # as in json_text: a cell makes a row shape raise damage only
+                    raise Damaged("%s: cannot be read: %s: %s" % (where, type(exc).__name__, str(exc)[:200])) from None
+            rows.append(dict(row, line=reader.line_num))
     except csv.Error as exc:
         raise Damaged("%s: line %d: %s" % (name, reader.line_num, exc)) from None
     if not rows:

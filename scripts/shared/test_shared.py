@@ -25,6 +25,11 @@ def check(label, got, want):
     print("%s  %s" % ("PASS" if ok else "FAIL", label) + ("" if ok else "\n      got %r, wanted %r" % (got, want)))
 
 
+class Faulty(S.Shape):
+    def __call__(self, value, place=""):
+        return {}[value["count"]]
+
+
 def read(text, shape):
     try:
         return S.json_text(text, shape, "f.json")
@@ -61,6 +66,9 @@ for label, text, shape, want in [
         ("a missing key", "{}", CONFIG, "f.json: name: is missing"),
         ("an unknown key", '{"name": "a", "limt": 1}', CONFIG, "f.json: limt: is not a known key"),
         ("empty text", '{"name": ""}', CONFIG, "f.json: name: must be non-empty text on one line"),
+        ("a name of spaces only", '{"name": "   "}', CONFIG, "f.json: name: must be non-empty text"),
+        ("a pattern too big to build", '{"name": "a", "rules": [["legal", "a{%s}"]]}' % ("9" * 5000), CONFIG,
+         "rules[0][1]: is not a pattern that compiles"),
         ("a control character in a name", '{"name": "a\\u0000"}', CONFIG, "f.json: name: must be non-empty text"),
         ("half a character", '{"name": "\\ud800"}', CONFIG, "f.json: name: must be non-empty text"),
         ("a line break in a name", '{"name": "a\\nb"}', CONFIG, "f.json: name: must be non-empty text"),
@@ -70,7 +78,7 @@ for label, text, shape, want in [
         ("a number below its range", '{"name": "a", "limit": -1}', CONFIG, "limit: must be at least 0 and at most 10"),
         ("a number above its range", '{"name": "a", "share": 1.5}', CONFIG, "share: must be at least 0 and at most 1"),
         ("1 where true is declared", '{"name": "a", "on": 1}', CONFIG, "on: must be true or false"),
-        ("a value outside the choice", '{"name": "a", "mode": "quick"}', CONFIG, 'mode: must be one of: "fast", "slow"'),
+        ("a value outside the choice", '{"name": "a", "mode": "quick"}', CONFIG, 'mode: is "quick", which is not one of: "fast", "slow"'),
         ("a pattern that does not compile", '{"name": "a", "rules": [["legal", "("]]}', CONFIG, "rules[0][1]: is not a pattern"),
         ("a rule written as an object", '{"name": "a", "rules": [{"name": "legal", "pattern": "pay"}]}', CONFIG,
          "rules[0]: must be a list of exactly two"),
@@ -117,6 +125,24 @@ with tempfile.TemporaryDirectory() as tmp:
             ("a line break inside a cell", b'date,source,count\na,b,"1\n2"\n', "a cell holds a line break")]:
         check("refused: csv with " + label, got(S.csv_file, file("l.csv", data), COLUMNS), want)
 
+    TABLE = S.table(COLUMNS, S.record({"date": S.line, "source": S.line, "count": S.choice("1", "2")}))
+    check("csv: rows that match the row shape", got(S.csv_file, file("l.csv", b"date,source,count\na,b,1\n"), TABLE),
+          [{"date": "a", "source": "b", "count": "1", "line": 2}])
+    check("refused: csv with a cell its row shape refuses", got(S.csv_file, file("l.csv", b"date,source,count\na,b,1\na,,2\n"), TABLE),
+          "l.csv: line 3: source: must be non-empty text")
+    check("refused: a row shape that raises something else gives damage, not a crash",
+          got(S.csv_file, file("l.csv", b"date,source,count\na,b,1\n"), S.table(COLUMNS, Faulty())), "l.csv: line 2: cannot be read: KeyError")
+    check("refused: so does a shape for JSON", got(S.json_text, '{"count": 1}', Faulty(), "f.json"), "f.json: cannot be read: KeyError")
+    check("refused: a file name no file can have", got(S.text_file, "a\x00b"), "cannot be read")
+
+check("a space is a pattern", read('{"name": "a", "rules": [["legal", " "]]}', CONFIG), {"name": "a", "rules": [["legal", " "]]})
+try:
+    result = S.pattern("a{%s}" % ("9" * 5000), "rule")
+except Exception as exc:
+    result = exc
+check("a pattern too big to build is damage when the shape is used by itself", type(result).__name__ + ": " + str(result),
+      "Damaged: rule: is not a pattern that compiles")
+
 for text, want in [("3", 3), ("0.5", "must be a whole number"), ("nan", "not valid JSON"), ("1e999", "too large"), ("11", "at most 10")]:
     try:
         result = S.option(S.whole(0, 10))(text)
@@ -148,7 +174,7 @@ for label, output, want in [
         ("a stray closing bracket", "] %s" % GOOD, "a closing bracket or brace with no opening one"),
         ("no object", "I cannot say.", "holds no JSON object"),
         ("a key given twice", '{"gaps": [], "gaps": ["x"], "template": "feature"}', 'the answer: the key "gaps" is given twice'),
-        ("a name that is not known", '{"gaps": [], "template": "leagl"}', "the answer: template: must be one of"),
+        ("a name that is not known", '{"gaps": [], "template": "leagl"}', 'the answer: template: is "leagl", which is not one of'),
         ("an unknown key", '{"gaps": [], "template": "feature", "more": 1}', "the answer: more: is not a known key"),
         ("a missing key", '{"gaps": []}', "the answer: template: is missing")]:
     answer, why = helper(output)
