@@ -52,8 +52,9 @@ following `cross-model-verification`'s discipline. This is **shipped as a seam**
   question, expecting JSON `{"entails": "yes|no|partial", "evidence": "..."}`.
   Author ≠ verifier: don't let the agent grade its own grounding.
 - It **fails soft** (a dead/missing/malformed verifier degrades to the lexical
-  result with a note; malformed means anything but one JSON object whose
-  `entails` is `yes`, `no` or `partial` — an empty object is not a clean verdict)
+  result with a note that says why; malformed means anything but one JSON object whose
+  `entails` is `yes`, `no` or `partial` — an empty object is not a clean verdict,
+  and neither is a good answer from a command that ended with a non-zero exit code)
   and is **advisory** — a `no`/`partial` verdict is printed
   as an `[ADVISORY]` finding but does **not** change the exit code. Promote it to
   a gate only after calibration, as a project-local decision; the structural

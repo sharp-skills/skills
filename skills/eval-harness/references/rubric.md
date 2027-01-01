@@ -126,7 +126,7 @@ Example:
 }
 ```
 
-All five weight values must sum to 100. Partial overrides are merged with defaults, so any override that changes the total is rejected as a configuration error instead of silently shifting the maximum achievable score.
+All five weight values must sum to 100. Partial overrides are merged with defaults, so any override that changes the total is rejected as a configuration error instead of silently shifting the maximum achievable score. So is a key the rubric does not know (a misspelt setting would otherwise be ignored) and a setting of the wrong type; a trace line that holds `NaN`, infinity or a number that overflows (`1e999`) is bad input (exit 2), never a confidence that passes every threshold.
 
 ### Required event fields
 
