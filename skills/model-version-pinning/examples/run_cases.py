@@ -27,6 +27,16 @@ A file is described by:
   shape    name of the shape the script declares for it (a module-level name in the script)
   refused  {exit, out}: the result the script must give when this file is damaged (default: exit 2
            and the reader's message); a list of them where the script has more than one such result
+  link_to  instead of content: the path is a link to this other path
+  pipe     true, instead of content: the path is a pipe that nobody writes to
+
+cases.json may also hold "shown": every script command that the skill's own texts show must run.
+  in       the texts, as patterns from the skill's folder ("SKILL.md", "references/*.md")
+  replace  [[old, new], ...] applied to each command found, in order: placeholders made real
+  skip     a command that still holds one of these texts, or a <placeholder>, is not run
+A command is what stands between backticks from "scripts/<name>.py" on, with arguments after it
+(the bare name of a script is not a command). Each runs in a fresh copy
+of the skill, from the skill's folder, and must end with exit 0.
 
 Each case runs in a fresh copy of the skill inside a temporary folder; nothing is written elsewhere.
 Exit 0 = every case gave the expected result, 1 = not, 2 = cases.json itself is wrong.
@@ -46,14 +56,16 @@ def shapes(S):
     refusal = S.record({"exit": S.whole(0, 255)}, {"out": S.document})
     part = {"text": S.document, "made_by": S.record({"case": S.line, "path": S.line}),
             "edits": S.list_of(S.pair(S.document, S.document)), "form": S.choice("json", "jsonl", "jsonl#", "csv", "text"),
-            "shape": S.line, "refused": S.one_of(refusal, S.list_of(refusal, 2))}
+            "shape": S.line, "refused": S.one_of(refusal, S.list_of(refusal, 2)), "link_to": S.line, "pipe": S.choice(True)}
     file = S.record(optional=part)
     case = S.record({"name": S.line, "script": S.relative_glob, "exit": S.whole(0, 255)},
                     {"args": S.list_of(S.document), "stdin": file, "env": S.mapping(S.document),
                      "files": S.mapping(file, S.line), "out": S.list_of(S.document, 1),
                      "not_out": S.list_of(S.document, 1), "written": S.mapping(S.list_of(S.document)),
                      "damage": S.choice(False), "seconds": S.number(1, 600)})
-    return S.record({"cases": S.list_of(case, 1)})
+    shown = S.record({"in": S.list_of(S.relative_glob, 1)}, {"replace": S.list_of(S.pair(S.document, S.document)),
+                                                             "skip": S.list_of(S.line)})
+    return S.record({"cases": S.list_of(case, 1)}, {"shown": shown})
 
 
 def load(skill):
@@ -63,11 +75,12 @@ def load(skill):
         import strict_read as S
     finally:
         sys.path.pop(0)
-    S.line = S.line
+    load.shown = None
     try:
-        cases = S.json_file(Path(skill) / "examples" / "cases.json", shapes(S), "cases.json")["cases"]
+        whole = S.json_file(Path(skill) / "examples" / "cases.json", shapes(S), "cases.json")
     except S.Damaged as exc:
         return [], str(exc)
+    cases, load.shown = whole["cases"], whole.get("shown")
     names = [c["name"] for c in cases]
     twice = sorted({n for n in names if names.count(n) > 1})
     return cases, ("cases.json: the name %r is used twice" % twice[0] if twice else None)
@@ -123,6 +136,12 @@ class Runner:
                 raise ValueError("the file %r would lie outside the temporary folder" % path)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
+        for path, spec in case.get("files", {}).items():
+            if "link_to" in spec or "pipe" in spec:
+                target, other = (Path(os.path.normpath(cwd / p)) for p in (path, spec.get("link_to", path)))
+                if self.root not in target.parents or self.root not in other.parents:
+                    raise ValueError("the file %r would lie outside the temporary folder" % path)
+                os.symlink(str(other), str(target)) if "link_to" in spec else os.mkfifo(str(target))
         stdin = None
         if "stdin" in case:
             stdin = damaged["stdin"] if "stdin" in damaged else self.content(case["stdin"], chain + (name,))
@@ -175,6 +194,57 @@ class Runner:
         return bad + (["it said: " + " | ".join(said.strip().splitlines()[-4:])[:600]] if bad else [])
 
 
+def shown_commands(skill, shown):
+    """[(file, command as shown, arguments or None if it is not to be run)] for every script command in the texts."""
+    import glob
+    import re
+    import shlex
+    found = []
+    for pattern in shown["in"]:
+        for path in sorted(glob.glob(str(Path(skill) / pattern))):
+            for cmd in re.findall(r"`(?:[^`\n]*?[ /])?(scripts/[\w.-]+\.py [^`\n]+)`", Path(path).read_text(encoding="utf-8")):
+                line = cmd
+                for old, new in shown.get("replace", []):
+                    line = line.replace(old, new)
+                argv = None
+                if "<" not in line and not any(t in line for t in shown.get("skip", [])):
+                    try:
+                        argv = shlex.split(line)
+                    except ValueError:
+                        argv = [line]           # it cannot be split: it will fail, and be listed
+                found.append((os.path.relpath(path, str(skill)), cmd, argv))
+    return found
+
+
+def run_shown(skill, shown, root):
+    """Run every command the texts show. Returns (lines to print, how many failed)."""
+    lines, failed, ran = [], 0, 0
+    for n, (where, cmd, argv) in enumerate(shown_commands(skill, shown)):
+        if argv is None:
+            continue
+        ran += 1
+        box = Path(root) / ("shown-%d" % n)
+        shutil.copytree(skill, box / "skill", ignore=shutil.ignore_patterns("__pycache__"))
+        (box / "tmp").mkdir()
+        env = {"PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", ""), "HOME": str(box / "tmp"),
+               "TMPDIR": str(box / "tmp"), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", "LC_ALL": "C"}
+        try:
+            done = subprocess.run([sys.executable] + argv, cwd=str(box / "skill"), env=env, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+            code, said = done.returncode, done.stdout.decode("utf-8", "replace")
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            code, said = "no answer in time", str(exc)
+        bad = code != 0
+        failed += bad
+        lines.append("%s  shown in %s: %s -> exit 0" % ("FAIL" if bad else "PASS", where, cmd[:90]))
+        if bad:
+            lines.append("      exit %s; it said: %s" % (code, " | ".join(said.strip().splitlines()[-3:])[:400]))
+    if not ran:
+        failed += 1
+        lines.append("FAIL  the texts named under \"shown\" show no script command that can be run")
+    return lines, failed
+
+
 def main():
     skill = HERE.parent
     cases, problem = load(skill)
@@ -197,6 +267,10 @@ def main():
             print("%s  %s -> exit %d" % ("FAIL" if bad else "PASS", case["name"], case["exit"]))
             for line in bad:
                 print("      " + line)
+        if load.shown and not only:
+            lines, bad = run_shown(skill, load.shown, root)
+            failed += bad
+            print("\n".join(lines))
     print("SELFTEST FAILED (%d)" % failed if failed else "SELFTEST OK")
     return 1 if failed else 0
 
