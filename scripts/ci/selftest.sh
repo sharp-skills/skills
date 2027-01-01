@@ -194,6 +194,17 @@ if [ "$MODE" != semgrep ]; then
   edit "$R/skills/demo/SKILL.md" 'scripts/reader.py examples/gone.json' 'scripts/reader.py'
   want 1 "show no script command" "... and so is a text that shows no command at all" sh "$R/skills/demo/examples/selftest.sh"
 
+  R=$T/lessthan; skill "$R"
+  printf 'Run `python3 scripts/reader.py examples/good.json`, then `python3 scripts/reader.py "A < B.json"`.\n' >"$R/skills/demo/SKILL.md"
+  edit "$R/skills/demo/examples/cases.json" ']}' '], "shown": {"in": ["SKILL.md"]}}'
+  want 1 "FAIL  shown in SKILL.md: scripts/reader.py \"A < B.json\"" "a shown command with a less-than sign is run, not passed over" sh "$R/skills/demo/examples/selftest.sh"
+  cp "$R/skills/demo/examples/good.json" "$R/skills/demo/A < B.json"
+  want 0 "PASS  shown in SKILL.md: scripts/reader.py \"A < B.json\"" "... and passes when it works" sh "$R/skills/demo/examples/selftest.sh"
+  edit "$R/skills/demo/SKILL.md" '"A < B.json"' '<your file>'
+  want 1 "FAIL  shown in SKILL.md: scripts/reader.py <your file>" "a placeholder nobody made real is run as it stands, and fails here" sh "$R/skills/demo/examples/selftest.sh"
+  edit "$R/skills/demo/examples/cases.json" '"in": ["SKILL.md"]' '"in": ["SKILL.md"], "skip": ["<your file>"]'
+  want 0 "SELFTEST OK" "... unless cases.json names it under skip" sh "$R/skills/demo/examples/selftest.sh"
+
   R=$T/links; skill "$R"
   edit "$R/skills/demo/examples/cases.json" '"args": ["bad.json"], "exit": 1,' '"args": ["link.json"], "exit": 1,'
   edit "$R/skills/demo/examples/cases.json" '"files": {"bad.json": {' '"files": {"link.json": {"link_to": "bad.json"}, "bad.json": {'
