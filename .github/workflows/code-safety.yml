@@ -40,7 +40,8 @@ jobs:
   fuzz:
     name: Damaged input (every skill script)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # About 11 minutes on a pull request in January 2027, longer in the weekly run (two passes, more rounds).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
