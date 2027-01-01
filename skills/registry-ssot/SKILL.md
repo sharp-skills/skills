@@ -1,14 +1,16 @@
 ---
 name: registry-ssot
-description: Drive a multi-agent event-driven system from one machine-readable registry and have the runtime derive routing from it instead of duplicating it. Use when agents or events are defined in more than one place (config, hardcoded graph, docs) and they have drifted; you see orphan subscriptions (an agent subscribes to an event no agent publishes); you hit dead-end publishes (an event emitted into the void); or your bus routing graph is out of sync with the registry.
+description: Define the agents and events of a multi-agent event-driven system in one machine-readable registry, derive routing from it, and check its wiring with a script; the loader that derives routing is yours to write. Use when agents or events are defined in more than one place (config, hardcoded graph, docs) and they have drifted; you see orphan subscriptions (an agent subscribes to an event no agent publishes); you hit dead-end publishes (an event emitted into the void); or your bus routing graph is out of sync with the registry.
 license: Apache-2.0
+metadata:
+  version: "1.0.1"
 ---
 
 # Registry as Single Source of Truth
 
-Define every agent and its event wiring once in a machine-readable registry. Derive the runtime bus graph from that registry at load time instead of maintaining a second hardcoded routing map.
+Define every agent and its event wiring once in a machine-readable registry. Derive the runtime bus graph from that registry at load time instead of maintaining a second hardcoded routing map. This skill ships the rule, the registry's shape and a validator; the loader in your bus is yours to write.
 
-This skill exists because of a drift that shipped: a production multi-agent system kept its routing graph **twice** — once in the registry (documentation of record) and once hardcoded in the bus module (what actually ran). They diverged silently. Agents subscribed to events that were renamed on the publishing side; nothing errored, the subscriber simply never fired again, and the pipeline "worked" minus one agent. The fix that stuck was structural, not disciplinary: delete the hardcoded graph entirely and have the bus **build its routing from the registry at load time** — after that, drift is impossible rather than forbidden.
+This skill exists because of a drift that shipped: a production multi-agent system kept its routing graph **twice** — once in the registry (documentation of record) and once hardcoded in the bus module (what actually ran). They diverged silently. Agents subscribed to events that were renamed on the publishing side; nothing errored, the subscriber simply never fired again, and the pipeline "worked" minus one agent. The fix that stuck was structural, not disciplinary: delete the hardcoded graph entirely and have the bus **build its routing from the registry at load time** — after that, there was no second copy to drift.
 
 ## Use this when
 
@@ -33,14 +35,17 @@ Three structural properties make it hold:
 
 | Resource | Action | Why |
 |---|---|---|
-| `scripts/validate_registry.py` | **RUN** | Black-box wiring check: orphan subscriptions and bus/registry mismatch = errors; dead-end publishes = warnings unless terminal. |
+| `scripts/validate_registry.py` | **RUN** | Black-box wiring check: orphan subscriptions, and a `bus_graph` in the file that differs from the agents' subscriptions = errors; dead-end publishes = warnings unless terminal. It reads the registry file only, never the running bus. Needs Python 3.9+. |
 | `references/registry-schema.md` | **READ** | Registry shape: agents, publishes/subscribes, entry/terminal events, wildcard observers, bus graph snapshot. |
 | `references/validation.md` | **READ** | CI, pre-commit, and session-start guardrail wiring. |
 | `examples/selftest.sh` | **RUN** | Proves the validator on shipped good/bad registries (exits 0 / 1). |
 
 ```bash
-python3 scripts/validate_registry.py registry.json
+# from your project's root; with another agent, put its skills folder in place of .claude/skills
+python3 .claude/skills/registry-ssot/scripts/validate_registry.py registry.json
 ```
+
+**What it does not check.** Of an agent's fields only `id` is required by the script: a missing or misspelt `subscribes_to` or `publishes` counts as an empty list, and two agents with the same `id` pass. It ignores `level`, `prompt_file` and `active_modes`.
 
 ## Common pitfalls
 
@@ -54,6 +59,7 @@ python3 scripts/validate_registry.py registry.json
 
 - [ ] `sh examples/selftest.sh` passes (good registry → 0, planted drift → 1).
 - [ ] The runtime imports/derives its routing from the registry file (grep the bus code for a hardcoded event map — there must be none).
+- [ ] Every agent has `subscribes_to` and `publishes`, spelt so, and ids are unique (the validator does not check this).
 - [ ] `terminal_events` names every intentionally unconsumed event; the validator then reports zero dead-end warnings.
 - [ ] Adding a test agent to the registry requires editing exactly one file.
 - [ ] CI runs the validator on every registry/bus change.

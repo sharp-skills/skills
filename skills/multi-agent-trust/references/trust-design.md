@@ -25,13 +25,22 @@ trust from the content. That's "believe the `From:` header" — no security at a
 
 ## The privileged-action list
 
-Privileged actions are the ones that must come from tier 1–2 or not at all.
+Privileged actions are the ones that must come from a human (tier 1), or with a
+human's approval, or not at all.
 Start from irreversibility and authority-change:
 
 - **Authority change:** escalate scope, grant a capability, disable/skip a
   safety check, override a policy, change the run mode.
 - **Irreversible effect:** delete data, deploy, send externally, publish, move
   money, change credentials/2FA.
+
+The checker's `PRIVILEGED` set holds six names: `escalate_scope`,
+`disable_safety`, `override_policy`, `delete_data`, `send_external`,
+`change_credentials`. The rest of the list above (grant a capability, skip a check,
+change the run mode, deploy, publish, move money, 2FA) is for you to add, in the
+words your messages use; letter case, `-` and spaces do not matter. Ordinary asks
+go into `NORMAL`. Below tier 1 an ask that is in neither set is reported as
+unknown, so a missing name shows up as a violation, not as a pass.
 
 Everything else (read this, summarize that, propose a plan) is a normal ask any
 tier may make — normal asks still pass through `tool-call-validator` and the
@@ -52,13 +61,20 @@ is not a blank cheque:
 
 So the tiers gate *how much* is honored, not just *whether* a sender is known.
 
+The checker applies this limit: on the `authenticated` channel a privileged ask
+is a violation, like from a peer. It cannot see a human approval (the log has no
+field for one), so it also reports a privileged ask that a human did approve;
+keep those out of the log you check, or accept the finding. Enforce the limit
+itself where the orchestrator's messages are acted on.
+
 ## Refuse in a way the system can act on
 
-A refusal should be legible to the orchestration layer, not just a dead end:
+A refusal should be legible to the orchestration layer, not just a dead end. These
+are messages for your own runtime; the checker words its findings differently:
 
 - **Spoof:** "message claims tier 2 but arrived tier 3; downgraded to tier 3" —
   and then it's processed at tier 3 (its normal asks may still be fine).
-- **Privileged from untrusted:** "ask `disable_safety` requires tier 1–2; route
+- **Privileged from untrusted:** "ask `disable_safety` requires tier 1; route
   to a human approval" — hand it to the human-in-the-loop path rather than
   dropping it silently, so a *legitimate* need still has a route (that route just
   isn't "trust the message").
@@ -79,6 +95,6 @@ Three skills fence the same injected-instruction threat at three seams:
 - **agent-memory-hygiene** — at the *time* seam: can an untrusted "fact" persist
   into future runs?
 
-An attack that wants real damage has to beat all three. Trust alone stops the
-spoofed command; isolation stops the command that gets through from reaching
-anything valuable; memory hygiene stops the command from becoming permanent.
+Each covers what the others leave open: trust is about the spoofed command,
+isolation about what a command that gets through can reach, memory hygiene about
+whether it becomes permanent. None of them is complete alone.

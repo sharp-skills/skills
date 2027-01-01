@@ -9,7 +9,9 @@ file, just a set of agents whose experience silently stayed at bootstrap
 values for weeks. Found during an audit, not by a failure.
 
 Fix: hook the recorder to actual run **completion** (the last event of the
-trace), and audit per-agent write recency, not just file recency. The
+trace), and audit which agents write, not just whether the file is fresh.
+`check-staleness` covers only the file; for agents compare the session counts that
+`show` prints with the runs you know took place. The
 general form of the bug: *your capture point defines who gets to learn* —
 choose it by looking at who runs last, not who matters most.
 
@@ -38,7 +40,7 @@ Recording is inventory; distillation is income. The working cadence:
    `prompt-contracts`), **a governance zone** (see `governance-hooks`),
    or a new bundle skill — somewhere structural, where it acts without
    being remembered.
-3. After graduating, mark the entries `retired: true` (never delete — the
+3. After graduating, mark the entries `"retired": true` in the JSON by hand (never delete — the
    trail of *why a prompt changed* is provenance).
 4. If a category recurs but resists graduation, that is a finding about the
    system, not the buffer: usually the insight is real but the fix owner is

@@ -13,7 +13,7 @@ sh selftest.sh
 | Second record (obs 50) | 76.0 → 68.2 — recent behavior dominates smoothly | printed transition matches |
 | Structured entry | `{category, insight, outcome}` recorded, shown, counted | visible in `show` |
 | Incomplete entry | `--category` without insight/outcome refused | exit 2 |
-| Staleness | fresh file passes; `--max-age-days 0.00001` fails | exit 0 / exit 1 |
+| Staleness (whole file) | fresh file passes; `--max-age-days 0.00001` fails | exit 0 / exit 1 |
 
 To try the loop by hand:
 

@@ -33,7 +33,7 @@ Sources: https://www.gov.uk/how-to-register-a-trade-mark/start-your-application 
 |---|---|
 | Standard application online (form TM3), one class | **£205** |
 | Each additional class | £60 |
-| Paper application, one class | £250 (the fees page gives no separate additional-class figure for paper; £60 is the figure stated for applications generally: confirm on form TM3) |
+| Paper application, one class | £250, plus £60 for each additional class (start-your-application page, read 2027-01-01) |
 | Right Start application: first payment | £125 + £30 per additional class |
 | Right Start: second payment to continue (or to challenge or discuss the report) | the same again: £125 + £30 per additional class |
 | Series application: marks 1 and 2 | included |
@@ -76,7 +76,7 @@ It is an offence to represent falsely that a mark is registered, or to misstate 
 
 ## 8. Scam letters
 
-The fee list above is the full official cost. Requests for payment from other senders after publication are a known problem in every office (see `after-filing.md`); the UK pages read for this skill do not describe the reporting route, so check anything unexpected against the IPO's "track a trade mark" service before paying.
+The fee list above is the full official cost. Requests for payment from other senders after publication are a known problem in every office (see `after-filing.md`); the IPO says: do not pay them, and send a copy to misleadinginvoices@ipo.gov.uk (https://www.gov.uk/guidance/avoiding-misleading-payment-requests, read 2027-01-01). If unsure whether a request is genuine, compare it with the IPO's "track a trade mark" service first.
 
 ## Pack checklist
 

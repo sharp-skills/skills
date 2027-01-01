@@ -30,15 +30,17 @@ the granularity is the point, because migrations are staged per component.
 |---|---|---|
 | `id` | yes | Component name. Must be unique; duplicates are a config error, not a violation. |
 | `model` | yes | The identifier your code requests. |
-| `resolved` | yes | The identifier the provider reported. **Equality with `model` is the pin test.** |
-| `probe_set` | checked | Path to the frozen inputs replayed against both versions. |
-| `upgrade` | checked | `shadow` or `manual`. `auto` is refused. |
-| `runtime` | checked | Client/SDK/CLI version verified with this model, or explicit `null`. |
+| `resolved` | yes | The identifier the provider reported. **Equality with `model` is the pin test**, unless the provider only repeats your alias. |
+| `probe_set` | checked | Path to the frozen inputs replayed against both versions. Must be named; the file is not opened. |
+| `upgrade` | checked | `shadow` or `manual`. Anything else is refused. |
+| `runtime` | checked | Client/SDK/CLI version verified with this model, or explicit `null`. An object must hold a `version` with a number in it and no floating form (`latest`, `>=2`); `client` is not checked. |
 | `compare` | `--strict` | `trajectory` or `trajectory+score`. `score` alone is refused under `--strict`. |
 | `pinned_at` | no | Date the pin was last moved. Useful for spotting components nobody revisits. |
 
 `resolved` has to be captured, not typed. Read it from the provider's response metadata at
-pin time and paste it in; a hand-copied value defeats the check it exists to perform.
+pin time; a value typed from memory defeats the check it exists to perform. Some providers
+(Ollama, for one) return the name you sent and no digest: there the two fields are always equal
+and prove nothing, so identify the weights another way.
 
 ### Why `runtime` must be present even when it is null
 
@@ -47,7 +49,7 @@ irrelevant, or forgotten. An explicit `null` is a decision on the record. The ch
 therefore refuses the missing key and accepts the null, the same shape as `replay: skip` in
 `durable-sessions`.
 
-This is not theoretical: swapping to a newer model can fail outright against a client
+Swapping to a newer model can fail outright against a client
 released before it, and the error surfaces as a rejected model identifier rather than as
 "upgrade your CLI". Pinning both is what turns that into a one-line diagnosis.
 
@@ -64,7 +66,7 @@ Practical shape:
   exercise, it is a diff.
 - Include the inputs behind past incidents. Those are the behaviours you already know matter.
 - Include a few inputs the component should *refuse*. Refusal-boundary movement is one of
-  the most common and least noticed version changes.
+  the easiest version changes to miss.
 - Store expected *behaviour* loosely if at all. The probe set's job is to produce comparable
   runs, not to assert correctness — that is `eval-harness`'s job.
 
@@ -111,5 +113,6 @@ Per component, not per system:
   about which model is better; the only question is whether *your* behaviour changed.
 - It does not verify correctness. A pinned, probed, shadow-run model can still be wrong —
   `eval-harness` and `cross-model-verification` cover that axis.
+- It does not run anything: no probe, no shadow run, no model call. Those steps are yours.
 - It does not talk to any provider. Everything is checked from the declaration, so the gate
   runs in CI with no credentials and no network.

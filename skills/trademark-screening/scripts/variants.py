@@ -12,7 +12,9 @@ telling first; (3) further spellings only if time remains.
   --ledger FILE          also write the list as a ledger to fill while searching
   --verify LEDGER REPORT at the end: fails if a planned place has no outcome, a
                          found namesake is missing from the report, or the report
-                         says "none" flatly while the ledger says otherwise
+                         says "none" without naming what was read (common
+                         English wordings only: check other wordings and
+                         other languages yourself)
 
 USPTO syntax follows the office's field-tag handout (read 2026-12-27):
 https://www.uspto.gov/sites/default/files/documents/TM-FederalTrademarkSearching-FieldTags-handout.pdf
@@ -256,7 +258,8 @@ def main():
                          "the map is always searched in the countries of --countries")
     ap.add_argument("--ledger", metavar="FILE", help="write the places as a ledger to fill while searching")
     ap.add_argument("--verify", nargs="+", metavar=("LEDGER", "REPORT"),
-                    help="check a filled ledger against the finished report (give both files)")
+                    help="check a filled ledger against the finished report (give both files); of its sentences only common "
+                         "English 'none' wordings are recognised")
     a = ap.parse_args()
     if a.verify:
         if len(a.verify) > 2:

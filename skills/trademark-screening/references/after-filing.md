@@ -42,7 +42,7 @@ After filing, the owner's name and address are public, and official-looking paym
 - **US:** genuine letters are in TSDR "documents"; genuine email ends `@uspto.gov`; the office never asks for payment by phone, email, text or social media. Report to TMScams@uspto.gov. (https://www.uspto.gov/trademarks/protect/caution-misleading-notices)
 - **EU:** the EUIPO never sends letters or invoices asking for direct payment.
 - **Madrid:** WIPO lists known misleading invoices and takes reports; it does not run oppositions or infringement disputes (https://www.wipo.int/en/web/madrid-system/fees/invoices).
-- **UK:** compare any request with the published fee list and the IPO's "track a trade mark" record before paying.
+- **UK:** compare any request with the published fee list and the IPO's "track a trade mark" record before paying; do not pay a misleading one, send a copy to misleadinginvoices@ipo.gov.uk (https://www.gov.uk/guidance/avoiding-misleading-payment-requests).
 
 Rule to give the person: pay only inside the office's own site, after finding the same request in the office record.
 

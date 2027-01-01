@@ -1,6 +1,6 @@
 # Registry Schema
 
-The registry is a single JSON file that is the authoritative source of truth for all agents and their event wiring. The runtime bus, documentation, and tooling derive from it — they do not maintain their own copies.
+The registry is a single JSON file that is the authoritative source of truth for all agents and their event wiring. The runtime bus, documentation, and tooling should derive from it instead of maintaining their own copies; the code that does so is yours.
 
 ## Top-level fields
 
@@ -10,26 +10,26 @@ The registry is a single JSON file that is the authoritative source of truth for
 | `terminal_events` | string[] | no | Events that end a pipeline by design and need no subscriber. Dead-end publish warnings are suppressed for these. |
 | `entry_events` | string[] | no | Events injected from outside the system (user input, external triggers). They need no publisher in the registry. |
 | `bus_derives_from_registry` | boolean | no | When `true`, the validator checks that `bus_graph` matches routing derived from the registry. |
-| `bus_graph` | object | no | Snapshot of the runtime's actual routing table. Used only for comparison when `bus_derives_from_registry` is `true`. |
+| `bus_graph` | object | no | Snapshot of the routing table, which you export from your runtime or write by hand. Used only for comparison when `bus_derives_from_registry` is `true`. |
 
 ## Agent descriptor fields
 
-Each object in `agents[]` describes one agent:
+Each object in `agents[]` describes one agent. "Needed" is what a registry should hold; the validator itself insists only on `id`, and reads a missing `subscribes_to` or `publishes` as an empty list:
 
-| Field | Type | Required | Description |
+| Field | Type | Needed | Description |
 |---|---|---|---|
-| `id` | string | yes | Unique, stable agent identifier. Use a consistent convention (e.g. lowercase-kebab). |
-| `level` | integer | yes | Hierarchy level. Conventionally: 0 = infrastructure/observer, 1 = orchestrator, 2 = worker. |
-| `prompt_file` | string | yes | Path to the agent's system prompt, relative to the project root. |
-| `subscribes_to` | string[] | yes | Events this agent reacts to. Use `["ALL"]` or `["*"]` for wildcard (observer/logger). |
-| `publishes` | string[] | yes | Events this agent emits. Use `[]` if the agent produces no events. |
+| `id` | string | yes (checked) | Unique, stable agent identifier; uniqueness is not checked. Use a consistent convention (e.g. lowercase-kebab). |
+| `level` | integer | your choice (not read) | Hierarchy level. Conventionally: 0 = infrastructure/observer, 1 = orchestrator, 2 = worker. |
+| `prompt_file` | string | your choice (not read) | Path to the agent's system prompt, relative to the project root. |
+| `subscribes_to` | string[] | yes (absence not reported) | Events this agent reacts to. Use `["ALL"]` or `["*"]` for wildcard (observer/logger). |
+| `publishes` | string[] | yes (absence not reported) | Events this agent emits. Use `[]` if the agent produces no events. |
 | `contract` | object | no | Operational constraints for this agent (see below). |
 
 ### `contract` object
 
 | Field | Type | Description |
 |---|---|---|
-| `active_modes` | string[] | Pipeline modes in which this agent is active (e.g. `["standard", "fast"]`). Agents not active in the current mode are excluded from routing. |
+| `active_modes` | string[] | Pipeline modes in which this agent is active (e.g. `["standard", "fast"]`). Your loader excludes the others from routing. The validator does not read this field: it checks the wiring as if every agent were active, so an event whose only subscriber is off in some mode is not reported. |
 
 ## Wildcard subscribers
 
@@ -126,4 +126,4 @@ Format: `{ "EVENT_NAME": ["agent-id-a", "agent-id-b"], ... }`
 - `writer` turns research into a deliverable report.
 - `audit-logger` observes every event without filtering — a wildcard subscriber.
 - `TASK_REJECTED` and `REPORT_DELIVERED` are terminal events: they have no downstream subscribers by design.
-- `bus_graph` captures the runtime's actual routing; the validator checks it matches the registry.
+- `bus_graph` is the routing snapshot; the validator checks it matches the agents' `subscribes_to` in the same file.

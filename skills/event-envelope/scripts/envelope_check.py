@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the event envelope — the wire contract that lets one control plane
+"""Check recorded event envelopes — the wire contract that lets one control plane
 re-enter identically no matter which runtime an agent ran on.
 
 Two independent checks, either or both:
@@ -9,32 +9,43 @@ Two independent checks, either or both:
      to the dispatcher but not the envelope schema (or vice versa), events from
      that runtime validate in one place and are rejected in the other — the
      single worst envelope bug, because it only bites the runtime you added
-     last. This check makes the two enums a provable pair.
+     last. The source is a file you export; this check compares it, not the
+     running dispatcher.
 
   2. WIRE (--events): every envelope in a JSONL stream carries the required
-     correlation fields, a known runtime, a known pipeline_mode (if present),
-     and an in-range confidence_score (if present). Validated with stdlib only
-     so the exact same rules run under every runtime — no jsonschema dependency
-     that one runtime might have and another might not.
+     fields as non-empty text, a known runtime, a known pipeline_mode (if present
+     and the schema lists modes), an in-range confidence_score (if present), each
+     field in the `type` the schema gives it (so `payload` is an object if the
+     schema says so), and an ISO-8601 UTC time wherever the schema says
+     `"format": "date-time"` (as `ts` does in the sample schema).
+     Not checked: what is inside `payload`, and any other rule of the schema
+     (minLength, other formats, nested schemas).
+     Stdlib only — no jsonschema dependency that one runtime might have and
+     another might not.
 
 Schema shape (draft-07 subset this reads):
   properties.runtime.enum        -> allowed runtimes
   properties.pipeline_mode.enum  -> allowed run modes (optional field)
   required                       -> required correlation fields
   properties.confidence_score    -> minimum/maximum (nullable)
+  properties.<field>.type        -> the JSON type(s) of a field that is present
+  properties.<field>.format      -> only "date-time": ISO-8601, in UTC
 
 A line of the stream that is not one JSON object (or repeats a key, or holds NaN or infinity) is a
 violation like any other malformed envelope. The schema itself is read strictly: bad input if the
-parts above have the wrong type.
+parts above have the wrong type or name a type this check does not know.
 
-Exit codes: 0 = contract holds, 1 = violations, 2 = bad input. Stdlib only.
+Exit codes: 0 = no violation in the parts checked, 1 = violations, 2 = bad input (also a stream
+with no envelope in it: nothing was checked). Stdlib only.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
+from datetime import datetime
 
 import strict_read as S
 
@@ -50,12 +61,41 @@ SCHEMA = S.record(
     {"required": S.list_of(S.line)}, open=True)
 ENVELOPE = S.record(open=True)
 
+# The JSON types a schema may name, and how a value is told to be one. True and false are no numbers.
+TYPES = {
+    "string": lambda v: isinstance(v, str),
+    "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+    "integer": lambda v: isinstance(v, int) and not isinstance(v, bool) or isinstance(v, float) and v.is_integer(),
+    "boolean": lambda v: isinstance(v, bool),
+    "object": lambda v: isinstance(v, dict),
+    "array": lambda v: isinstance(v, list),
+    "null": lambda v: v is None,
+}
+TYPE = S.one_of(S.choice(*TYPES), S.list_of(S.choice(*TYPES), 1))
+UTC_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|\+00:00)")
+
+
+def kind(value) -> str:
+    """The JSON type of a value, for a message."""
+    return next(name for name in ("null", "boolean", "string", "object", "array", "number") if TYPES[name](value))
+
+
+def utc_time(text: str) -> bool:
+    """ISO-8601 date and time in UTC: 2026-07-06T10:15:00Z, with or without a fraction, or with +00:00."""
+    if not UTC_TIME.fullmatch(text):
+        return False
+    try:
+        datetime.strptime(text[:19], "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return False
+    return True
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--schema", required=True, help="envelope JSON schema")
     ap.add_argument("--runtimes-source", help="canonical runtime enum, one id per line (drift check)")
-    ap.add_argument("--events", help="JSONL of envelopes to validate against the schema")
+    ap.add_argument("--events", help="JSONL of envelopes: required fields, runtime, pipeline_mode and score are checked")
     args = ap.parse_args()
 
     if not args.runtimes_source and not args.events:
@@ -69,6 +109,17 @@ def main() -> int:
     score_prop = props.get("confidence_score", {})
     score_min = score_prop.get("minimum", 0)
     score_max = score_prop.get("maximum", 100)
+    types, times = {}, []       # field -> the type names the schema allows; fields that hold a date-time
+    for field, prop in props.items():
+        if not isinstance(prop, dict):
+            if isinstance(prop, bool):      # JSON Schema: true = anything goes, false = never valid
+                continue
+            raise S.Damaged(f"{args.schema}: properties.{field}: must be an object")
+        if "type" in prop:
+            given = TYPE(prop["type"], f"{args.schema}: properties.{field}.type")
+            types[field] = [given] if isinstance(given, str) else given
+        if prop.get("format") == "date-time":
+            times.append(field)
 
     violations: list[str] = []
 
@@ -111,33 +162,64 @@ def main() -> int:
             except S.Damaged as exc:        # not JSON, not an object, a key twice, a number that is none
                 violations.append(str(exc))
                 continue
+            said = set()                    # fields already reported on this line: one fault, one message
             for key in required:
+                if key not in env:
+                    violations.append(f"line {i}: missing required field {key!r}")
+                elif not isinstance(env[key], str):
+                    violations.append(f"line {i}: required field {key!r} must be non-empty text, is {kind(env[key])}")
+                elif not env[key].strip():
+                    violations.append(f"line {i}: empty required field {key!r}")
+                else:
+                    continue
+                said.add(key)
+            for key, allowed in types.items():
+                if key in env and key not in said and not any(TYPES[name](env[key]) for name in allowed):
+                    violations.append(f"line {i}: {key} must be {' or '.join(allowed)}, is {kind(env[key])}")
+                    said.add(key)
+            for key, allowed in (("runtime", schema_runtimes), ("pipeline_mode", schema_modes)):
                 v = env.get(key)
-                if not (isinstance(v, str) and v.strip()):
-                    violations.append(f"line {i}: missing/empty required field {key!r}")
-            rt = env.get("runtime")
-            if rt is not None and rt not in schema_runtimes:
-                violations.append(
-                    f"line {i}: runtime {rt!r} not in {sorted(schema_runtimes)}")
-            mode = env.get("pipeline_mode")
-            if mode is not None and schema_modes and mode not in schema_modes:
-                violations.append(
-                    f"line {i}: pipeline_mode {mode!r} not in {sorted(schema_modes)}")
+                if v is None or key in said or not allowed:
+                    continue
+                if not isinstance(v, str):
+                    violations.append(f"line {i}: {key} must be text, is {kind(v)}")
+                elif v not in allowed:
+                    violations.append(f"line {i}: {key} {v!r} not in {sorted(allowed)}")
+            for key in times:
+                v = env.get(key)
+                if isinstance(v, str) and key not in said and not utc_time(v):
+                    violations.append(f"line {i}: {key} {v!r} is not an ISO-8601 UTC time like 2026-07-06T10:15:00Z")
             score = env.get("confidence_score")
-            if score is not None and not (
+            if score is not None and "confidence_score" not in said and not (
                 isinstance(score, (int, float)) and not isinstance(score, bool)
                 and score_min <= score <= score_max
             ):
                 violations.append(
                     f"line {i}: confidence_score must be {score_min}-{score_max} or null")
 
-    print(f"Checked {len(schema_runtimes)} runtime(s), {checked} envelope(s).")
+    if args.events and not checked and not violations:
+        raise S.Damaged(f"{args.events}: holds no envelope — nothing was checked")
+    print("Checked " + " and ".join(
+        ([f"{len(schema_runtimes)} runtime(s) of the schema"] if args.runtimes_source else [])
+        + ([f"{checked} envelope(s)"] if args.events else [])) + ".")
     if violations:
         print(f"\n{len(violations)} violation(s):", file=sys.stderr)
         for v in violations:
             print(f"  ✗ {v}", file=sys.stderr)
         return 1
-    print("✅ Envelope contract holds: runtime enum agrees, envelopes well-formed.")
+    done = []
+    if args.runtimes_source:
+        done.append("the schema's runtime enum equals the runtimes file")
+    if checked:
+        done.append(f"{checked} envelope(s) have " + (f"the required fields ({', '.join(required)}) as text" if required
+                                                     else "no required fields to check (the schema lists none)")
+                    + ", and any runtime" + (", pipeline_mode" if schema_modes else "") + " and score given is allowed"
+                    + (f"; fields present have the schema's type ({', '.join(types)})" if types else "")
+                    + (f"; {', '.join(times)} is an ISO-8601 UTC time where present" if times else ""))
+    print(f"✅ No violation in the parts checked: {'; '.join(done)}."
+          + (" Not checked: "
+             + ("".join(f"{what} (the schema gives none), " for what, got in (("field types", types), ("time format", times)) if not got))
+             + "what is inside payload, other schema rules." if checked else ""))
     return 0
 
 

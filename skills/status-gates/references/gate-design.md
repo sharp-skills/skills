@@ -18,16 +18,18 @@ agent output ──> [ status gate ] ──ok──> publish status as event ─
 
 ## The reject path, precisely
 
+The script does step 1 only. Steps 2–4 are your dispatcher's code.
+
 1. Gate rejects → the agent gets the teaching message (allowed vocabulary,
    instruction to re-emit, instruction not to invent).
-2. Dispatcher increments `rejects[agent]` for this run.
+2. Your dispatcher increments `rejects[agent]` for this run.
 3. `rejects[agent] < CAP` (2–3): re-invoke the agent with the message
    appended to its context.
 4. `rejects[agent] >= CAP`: stop retrying. Emit the shared failure terminal
    with the rejection history in the payload, so the failure is routable
    (watchdogs and humans see it) instead of a stuck loop.
 
-The cap exists because the first production version of this gate lacked it:
+The cap exists because the first version of this gate we ran lacked it:
 a schema taught a forbidden status, the gate correctly rejected it, the
 runtime automatically retried, and the pipeline burned quota in a perfect
 reject-retry loop until a human intervened. Correct gate + missing cap =
@@ -35,7 +37,7 @@ denial of service against yourself.
 
 ## Message design
 
-Measured effect in production: bare rejections ("invalid status") made the
+Seen in our own use (no published data): bare rejections ("invalid status") made the
 model retry synonyms of the same invention (`SUCCESS` → `DONE` → `OK`).
 Including the full allowed list plus the negative instruction ("do not
 invent new ones") converged in one retry. The message is part of the
@@ -60,11 +62,15 @@ Order matters and each step has a reason:
 
 - **Skip forms** (`*_SKIPPED`): a conditional agent declaring "not needed
   this run". Downstream treats it as a no-op event; allowing the suffix
-  class avoids registering N boilerplate events.
+  class avoids registering N boilerplate events. The price: any name with the
+  suffix passes, `TOTALLY_INVENTED_SKIPPED` too. Set `allowed_suffixes` to `[]`
+  and register the skip events if you need them exact.
 - **Shared failure terminal** (`PIPELINE_FAILED`): every agent may fail;
   requiring each to register a personal failure event duplicates the
   registry for no routing benefit.
 
 Both are *config*, not code — if your system uses different conventions,
-change the config, and keep it identical to the `prompt-contracts` config so
-the static and runtime halves enforce the same contract.
+change the config. `prompt-contracts` has the same three keys (`extra_allowed`,
+`allowed_suffixes`, `exempt`) in a file of its own; keep their values equal in both,
+by hand, so the static and runtime halves enforce the same contract. The files
+cannot be one: each script refuses keys the other needs.

@@ -3,10 +3,10 @@
 
 A hallucination is a claim with no support in the material the agent was working
 from. You can't detect that by reading the claim — it's fluent and confident by
-construction. You *can* detect it structurally: require every factual claim to
-cite a source, require the cited source to exist, and require the source to
-actually mention what the claim asserts. What survives all three is grounded;
-what fails is a hallucination or a mis-citation, flagged before a human trusts it.
+construction. You *can* look for it structurally: require every claim to cite a
+source, require the cited source to exist, and require the source to share the
+claim's words. What fails is flagged before a human trusts it; what passes is
+plausibly on-topic, not proven.
 
 Checks per claim:
 
@@ -15,8 +15,9 @@ Checks per claim:
   2. RESOLVES  — every cited source id exists in the provided context. A citation
      to a source that isn't there is a fabricated reference (a common and
      convincing hallucination shape).
-  3. SUPPORTED — the claim's salient terms actually appear in the cited
-     source(s). Citing a real but irrelevant source ("cited [3], which is about
+  3. SUPPORTED — enough of the claim's words (--min-support) appear in the cited
+     source(s). Only Latin letters and digits are read; words under 3 characters
+     (12, Q2) are skipped, and a claim with no other words passes. Citing a real but irrelevant source ("cited [3], which is about
      something else") fails here. This is a lexical-overlap heuristic, not
      entailment — it catches the obvious mis-cite, not subtle misreading.
 
@@ -25,7 +26,7 @@ Output (output.json):
 Context (context.json):
   {"sources": {"s1": {"text": "Q2 revenue increased 12% year over year."}}}
 
-Exit codes: 0 = every claim grounded, 1 = ungrounded/mis-cited, 2 = bad input.
+Exit codes: 0 = no claim failed these checks, 1 = at least one did, 2 = bad input.
 Stdlib only.
 """
 
@@ -91,14 +92,14 @@ def entailment_layer(passed: list[tuple[str, str, str]], cmd: str) -> tuple[list
             why = f"the answer: entails: must be one of: {', '.join(ENTAILS)}"
         if why:
             return [], [f"entailment verifier unavailable ({why}) — "
-                        f"kept the lexical result (control arm); exit code unaffected"]
+                        f"kept the lexical result only (control arm), without any verdicts it gave before; exit code unaffected"]
         ran += 1
         if ent in ("no", "partial"):
             findings.append(
                 f"{cid}: lexical overlap passed but the source does NOT fully "
                 f"entail the claim (verdict: {ent}) — the mis-entailment the "
                 f"overlap heuristic structurally cannot catch [ADVISORY]")
-    return findings, [f"entailment verifier ran on {ran} grounded claim(s): "
+    return findings, [f"entailment verifier ran on {ran} claim(s) that passed: "
                       f"{len(findings)} advisory finding(s)"]
 
 
@@ -107,9 +108,9 @@ def main() -> int:
     ap.add_argument("--output", required=True, help="agent output with claims JSON")
     ap.add_argument("--context", required=True, help="provided source context JSON")
     ap.add_argument("--min-support", type=S.option(SUPPORT), default=0.5,
-                    help="min fraction of a claim's salient terms found in cited sources")
+                    help="min fraction of a claim's words found in cited sources (Latin letters and digits only, 3+ characters; default 0.5)")
     ap.add_argument("--entailment-cmd",
-                    help="external verifier CLI run on structurally-grounded claims (claim+source appended as last arg); "
+                    help="external verifier CLI run on claims that passed the other checks (claim+source appended as last arg); "
                          "JSON verdict on stdout; fails soft; advisory (never changes the exit code)")
     args = ap.parse_args()
 
@@ -154,7 +155,7 @@ def main() -> int:
         grounded += 1
         passed.append((cid, c.get("text", ""), cited_text))
 
-    print(f"Audited {len(claims)} claim(s); {grounded} grounded.")
+    print(f"Audited {len(claims)} claim(s); {grounded} passed the citation and word checks.")
 
     # Optional entailment layer: advisory, fails soft, runs only on survivors.
     if args.entailment_cmd and passed:
@@ -169,8 +170,9 @@ def main() -> int:
         for v in violations:
             print(f"  ✗ {v}", file=sys.stderr)
         return 1
-    print("✅ Every claim is grounded: cited, the citations resolve, and the "
-          "sources substantiate the claim's terms.")
+    print(f"✅ No claim failed: each cites a source in the context, and none shares under "
+          f"{args.min_support:.0%} of its compared words with it. Not checked: meaning, words under "
+          f"3 characters (12, Q2), alphabets other than Latin.")
     return 0
 
 

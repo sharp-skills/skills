@@ -10,7 +10,8 @@ Policy (critic-policy.json):
 
 Subcommands:
   route     --mode X       -> prints the reviewing tier, or "skip" (null tier)
-  validate  review.json    -> checks cap, structure, verdict
+  validate  review.json    -> checks cap, verdict, severity and that the required fields are
+                               filled; it does not judge what they say
 
 Review output shape:
   {"verdict": "FAIL",
@@ -103,8 +104,8 @@ def cmd_validate(args) -> int:
         for v in violations:
             print(f"  ✗ {v}", file=sys.stderr)
         return 1
-    print(f"✅ review output satisfies policy "
-          f"({len(findings)} finding(s), verdict {verdict})")
+    print(f"✅ review output has the form the policy asks for "
+          f"({len(findings)} finding(s), verdict {verdict}); what the findings say is not judged")
     return 0
 
 
@@ -112,12 +113,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    r = sub.add_parser("route", help="run mode -> reviewing tier (or skip)")
+    r = sub.add_parser("route", help="print the reviewing tier for a run mode (or skip)")
     r.add_argument("--mode", required=True)
     r.add_argument("--policy")
     r.set_defaults(fn=cmd_route)
 
-    v = sub.add_parser("validate", help="check a review output against the policy")
+    v = sub.add_parser("validate", help="check the form of a review output against the policy: cap, verdict, severity, fields filled")
     v.add_argument("review")
     v.add_argument("--policy")
     v.set_defaults(fn=cmd_validate)

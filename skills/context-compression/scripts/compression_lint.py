@@ -1,32 +1,29 @@
 #!/usr/bin/env python3
-"""Lint a context-compaction config against the rules that keep it from
-silently destroying a run.
+"""Check five context-compaction settings, written in this skill's own JSON format.
 
-Modern agent runtimes compact context for you — it is a config surface, not
-code you write. The catch is that the *summary* model (the one that rewrites
-old turns into a shorter form) has its own context window, and a handful of
-settings decide whether compaction helps or quietly eats the conversation.
+It does not read the config of Claude Code, Hermes or any other runtime: copy the
+values into the file by hand. The verdict is about that file, not about the
+running system, and not about what a summary keeps.
 
 Checks:
 
-  1. WINDOW (the hard rule): the compaction model's context window MUST be
-     >= the main model's. If it is smaller, the very context that overflowed
-     the main model cannot even be read by the summarizer — you get API errors
-     and lost context, not a shorter history. This is why a tiny local model is
-     the wrong summarizer for a large-window main model.
+  1. WINDOW (the safe rule): the compaction model's context window must be
+     >= the main model's. If it is smaller, the summarizer may be unable to read
+     the history; depending on the runtime the call fails, turns are dropped or
+     the input is trimmed. Also applied where a smaller window would just do.
 
   2. MODEL DECLARED: a compaction model is named and resolvable in the model
-     catalog, so its window is a known fact, not an assumption.
+     catalog, so its window is known. The catalog is a file you write.
 
-  3. PROTECT RECENT: protect_last_n is a positive integer — the freshest turns
-     (the ones the agent is actively reasoning over) are never compacted.
+  3. PROTECT RECENT: protect_last_n is a positive integer: the newest
+     messages are kept as they are. 1 passes.
 
   4. RATIOS: 0 < target_ratio < threshold < 1 — compaction triggers before the
-     window is full and compresses to meaningfully less than the trigger, or it
-     thrashes (compact, immediately over threshold again, compact...).
+     window is full and ends below the trigger. Both are shares of the window
+     (Hermes's key target_ratio means something else). How far below is not judged.
 
-  5. ENABLED: compaction is on; a long multi-agent run with it off overflows
-     the main window and drops context with no warning.
+  5. ENABLED: compaction is on; a long multi-agent run with it off can
+     overflow the main window.
 
 Config shape (config.json):
   {"enabled": true, "main_model": "big-cloud",
@@ -34,7 +31,7 @@ Config shape (config.json):
                   "target_ratio": 0.2, "protect_last_n": 20}}
 Catalog shape (models.json): {"big-cloud": {"context_window": 400000}, ...}
 
-Exit codes: 0 = config is safe, 1 = violations, 2 = bad input. Stdlib only.
+Exit codes: 0 = the five rules hold in this file, 1 = violations, 2 = bad input. Stdlib only.
 """
 
 from __future__ import annotations
@@ -44,7 +41,7 @@ import sys
 
 import strict_read as S
 
-# Both files belong to the runtime, so they may carry more than is read here. What is read is checked
+# Both files are written by the user in this skill's format and may carry more than is read here. What is read is checked
 # for type: a ratio written as text or a window that is not a positive whole number is bad input.
 # A value of the right type that breaks a rule (a ratio outside (0,1), protect_last_n of 0, a missing
 # field) is a finding.
@@ -60,8 +57,8 @@ def window_of(catalog: dict, name: "str | None") -> "int | None":
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--config", required=True, help="compaction config JSON")
-    ap.add_argument("--models", required=True, help="model catalog JSON (name -> context_window)")
+    ap.add_argument("--config", required=True, help="compaction settings in this skill's JSON format (not a runtime's config file)")
+    ap.add_argument("--models", required=True, help="model catalog JSON you write (name -> context_window)")
     args = ap.parse_args()
 
     cfg = S.json_file(args.config, CONFIG)
@@ -73,8 +70,8 @@ def main() -> int:
     # 5. enabled
     if not cfg.get("enabled", False):
         violations.append(
-            "compaction is not enabled — a long run will overflow the main "
-            "model window and drop context silently; set enabled:true (or move "
+            "compaction is not enabled — a long run can overflow the main "
+            "model window, which ends in an error or lost context; set enabled:true (or move "
             "the run to a model whose window fits the whole task)")
 
     # 2 + 1. models resolvable, then the window rule
@@ -91,8 +88,8 @@ def main() -> int:
             f"— cannot verify the window rule")
     if comp_name is None:
         violations.append(
-            "compaction.model is not named — the runtime will fall back to a "
-            "default summarizer you didn't choose")
+            "compaction.model is not named — name the model that writes the "
+            "summary (the main model itself is fine)")
     elif comp_w is None:
         violations.append(
             f"compaction.model {comp_name!r} not in the catalog (or no "
@@ -101,16 +98,16 @@ def main() -> int:
     if main_w is not None and comp_w is not None and comp_w < main_w:
         violations.append(
             f"compaction model window {comp_w} < main model window {main_w} — "
-            f"the summarizer cannot read the context that overflowed the main "
-            f"model; this errors and loses context. Pick a summarizer whose "
+            f"the summarizer may be unable to read the history; depending on "
+            f"the runtime this errors, drops turns or trims them. Pick a summarizer whose "
             f"window is >= the main model's ({main_w}).")
 
     # 3. protect recent turns
     pln = comp.get("protect_last_n")
     if pln is None or pln <= 0:
         violations.append(
-            "protect_last_n must be a positive integer — the freshest turns "
-            "must never be compacted out from under the agent")
+            "protect_last_n must be a positive integer — the newest messages "
+            "should stay as they are")
 
     # 4. ratios
     thr = comp.get("threshold")
@@ -134,8 +131,9 @@ def main() -> int:
         for v in violations:
             print(f"  ✗ {v}", file=sys.stderr)
         return 1
-    print("✅ Compaction config is safe: summarizer window >= main, recent turns "
-          "protected, ratios sane.")
+    print(f"✅ The five rules hold in this file: enabled, both models in the catalog, summarizer window "
+          f">= main, last {pln} message(s) protected, target below threshold. Your runtime's own "
+          f"config was not read.")
     return 0
 
 

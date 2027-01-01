@@ -69,6 +69,6 @@ authors rebutted successfully) tunes the critic's own aim over time.
 | Output | ≤3 structured findings + verdict | gaps/contradictions list |
 | May block? | yes (it's a gate) | not until measured (control arm) |
 
-Run both; they catch disjoint classes. Merging them loses either the
+Run both; they look for different failures. Merging them loses either the
 independence (if merged into the critic) or the judgment (if merged into
 the verifier).

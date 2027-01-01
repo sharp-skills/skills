@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Runtime audit for mechanized agents.
 
-Cross-checks the routing registry against a handler manifest so a
-runtime="code" flip can't drift out of contract:
+Cross-checks the routing registry against a handler manifest (two JSON files;
+the handler code itself is never read):
 
   1. every registry agent with runtime "code"/"hybrid" has a manifest handler;
-  2. every event a handler may emit is that agent's registry publish-event
+  2. every event the manifest declares for a handler is that agent's registry publish-event
      (same-events-out rule — the rest of the pipeline must not notice a flip);
-  3. every hybrid handler declares a defer_status, and that status is NOT a
+  3. every handler the manifest marks "hybrid" declares a defer_status, and that status is NOT a
      registry event of any agent (defer is an internal hand-off, not routing);
   4. manifest handlers that point at agents the registry doesn't know fail
-     loudly (explicit wiring, never silent skips).
+     loudly.
+
+Not reported: registry events the handler does not declare, a runtime that differs
+between the two files, a registry runtime other than code/hybrid/llm (read as an
+LLM agent), a module that does not exist.
 
 Manifest shape (handlers.json):
   {"agents": {
@@ -117,7 +121,8 @@ def main() -> int:
         for v in violations:
             print(f"  ✗ {v}", file=sys.stderr)
         return 1
-    print("✅ Mechanization contract holds: handlers, events, and defer statuses agree.")
+    print("✅ No violations: every code/hybrid agent has a manifest entry, declared events are in the "
+          "registry, and hybrid defer statuses are not bus events. The handler code was not read.")
     return 0
 
 

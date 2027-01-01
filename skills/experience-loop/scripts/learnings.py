@@ -13,10 +13,14 @@ One JSON file holds per-agent experience:
 Subcommands:
   record           add a learning and fold confidence into the EMA
   show [agent]     print current experience (all agents or one)
-  check-staleness  exit 1 if the file hasn't been written in --max-age-days
+  check-staleness  exit 1 if the file as a whole hasn't been written in --max-age-days
+                   (not checked per agent)
+
+One writer at a time: there is no lock, and parallel record calls lose entries. Only the latest
+EMA is kept, no history. Retiring an entry is a hand edit of the file.
 
 EMA: new = alpha*observation + (1-alpha)*old, alpha default 0.3 — recent
-behavior dominates, ancient history fades, one outlier can't swing it.
+behavior dominates, ancient history fades, one outlier moves it but can't decide it.
 
 Exit codes: 0 ok · 1 stale (check-staleness only) · 2 bad input. Stdlib only.
 """
@@ -132,7 +136,8 @@ def cmd_staleness(args) -> int:
               f"a memory nobody writes is decoration; check the recorder hook",
               file=sys.stderr)
         return 1
-    print(f"fresh: last write {days:.1f} days ago (max {args.max_age_days})")
+    print(f"fresh: the file was last written {days:.1f} days ago (max {args.max_age_days}); "
+          f"single agents are not checked")
     return 0
 
 
@@ -140,7 +145,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    r = sub.add_parser("record", help="record a run's confidence (+ optional learning)")
+    r = sub.add_parser("record", help="record a run's confidence (+ optional learning); one writer at a time")
     r.add_argument("--file", required=True)
     r.add_argument("--agent", required=True)
     r.add_argument("--confidence", type=S.option(CONFIDENCE), required=True, help="0..100 for this run")
@@ -155,7 +160,7 @@ def main() -> int:
     s.add_argument("--file", required=True)
     s.set_defaults(fn=cmd_show)
 
-    c = sub.add_parser("check-staleness", help="exit 1 if the loop stopped writing")
+    c = sub.add_parser("check-staleness", help="exit 1 if the file as a whole has not been written lately (not per agent)")
     c.add_argument("--file", required=True)
     c.add_argument("--max-age-days", type=S.option(MAX_AGE_DAYS), default=14)
     c.set_defaults(fn=cmd_staleness)

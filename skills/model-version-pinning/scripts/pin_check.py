@@ -1,31 +1,34 @@
 #!/usr/bin/env python3
 """
-pin_check — prove a multi-agent system's model choices are pinned and testable.
+pin_check — check that a model manifest declares pinned model choices.
 
 "Changing anything changes everything." A model identifier that can resolve to
 different weights tomorrow is an undeclared dependency: the system's behaviour
 changes with no commit, no review, and no way to bisect. This checker reads a
-model manifest — one entry per place a model is chosen — and refuses the four
-shapes that make a version change undetectable.
+model manifest — one entry per place a model is chosen — and refuses four
+declarations that make a version change hard to notice (a fifth with --strict).
 
-The pin test is deliberately vendor-neutral: a pin holds when **the identifier
-you request is the artifact you received**. If `model` and `resolved` differ,
-you asked for an alias and the provider picked; that is floating by definition,
-whatever the naming scheme.
+The pin test: if `model` and `resolved` differ, you asked for an alias and the
+provider picked; that is floating, whatever the naming scheme. Equal is not proof:
+a provider that repeats the alias back makes them equal too. `model` is also
+searched for a short list of known floating forms: a name that ends in the word
+`latest`, `newest` or `stable`, or holds a range sign such as `*` or `>=`.
 
 Usage:
   pin_check.py --manifest models.json [--strict] [--quiet]
 
 Exit codes:
-  0  every component is pinned and comparable
+  0  no violation in the declarations
   1  at least one violation
   2  usage / unreadable / malformed input (fail loud, never silently pass)
 
-stdlib only, offline. It inspects the declaration, not the provider, so it works
-for any vendor and runs in CI without credentials or network.
+stdlib only, offline. It inspects the declaration, not the provider, so it needs no
+credentials or network. It does not open the probe set (a file that does not exist
+passes), does not compare `runtime` with what is installed, and calls no model.
 """
 
 import argparse
+import re
 
 import strict_read as S
 
@@ -39,9 +42,12 @@ COMPONENT = S.record(
 # An empty manifest would pass every check while pinning nothing.
 MANIFEST = S.record({"components": S.list_of(COMPONENT, 1)}, {"_note": S.document})
 
-# Substrings that mark an identifier as resolving at call time rather than at
-# pin time. Vendor-neutral: every provider spells "newest" somehow.
-FLOATING_MARKERS = ("latest", "newest", "stable", "*", "^", "~", ">=", "<=", "@dev")
+# Marks of an identifier that resolves at call time rather than at pin time. A list of known forms:
+# another spelling passes. A word counts only as the last part of the name (vendor-large-latest,
+# model:stable), so an exact name that merely contains it (stable-diffusion-3.5-large@abc123) is
+# not flagged; a sign counts anywhere.
+FLOATING_WORDS = ("latest", "newest", "stable", "dev")
+FLOATING_SIGNS = ("*", "^", "~", ">=", "<=")
 
 # Upgrade policies that keep a human or a shadow run between a new release and
 # production. Anything else means a release reaches users unmeasured.
@@ -55,7 +61,10 @@ TRAJECTORY_COMPARE = {"trajectory", "trajectory+score"}
 def floating_marker(identifier):
     """Return the floating marker found in an identifier, or None."""
     low = identifier.lower()
-    for marker in FLOATING_MARKERS:
+    last = re.split(r"[-_:/.@ ]", low)[-1]
+    if last in FLOATING_WORDS:
+        return last
+    for marker in FLOATING_SIGNS:
         if marker in low:
             return marker
     return None
@@ -103,6 +112,20 @@ def check_component(comp, index, strict):
             f"verified with this model, or an explicit null if there genuinely is none. "
             f"A model swap can be blocked by a toolchain that predates it"
         )
+    elif comp["runtime"] is not None:
+        version = comp["runtime"].get("version")
+        marker = floating_marker(version) if version else None
+        if version is None:
+            yield (
+                f"{where}: runtime has no version — a runtime without an exact version is not "
+                f"pinned; write the version that was verified, or null if there is no runtime"
+            )
+        elif marker or not any(ch.isdigit() for ch in version):
+            yield (
+                f"{where}: runtime version '{version}' is not an exact version"
+                + (f" (floating marker '{marker}')" if marker else " (it holds no number)")
+                + " — it can change with no commit"
+            )
 
     # 5. (--strict) How versions get compared.
     if strict:
@@ -117,13 +140,13 @@ def check_component(comp, index, strict):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Check that every model choice is pinned, probed, and comparable."
+        description="Check the declarations in a model manifest: pin, probe set named, upgrade policy, runtime key."
     )
     parser.add_argument("--manifest", required=True, help="path to the model manifest JSON")
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="also require an explicit trajectory-based comparison method",
+        help="also require compare: trajectory or trajectory+score",
     )
     parser.add_argument("--quiet", action="store_true", help="print the summary line only")
     args = parser.parse_args()
@@ -150,7 +173,11 @@ def main():
               f"across {len(components)} component(s)")
         return 1
 
-    print(f"pin_check: {len(components)} component(s) pinned, probed and comparable")
+    compared = "compare is trajectory-based" if args.strict else "compare not checked (--strict does)"
+    print(f"pin_check: no violations in {len(components)} declared component(s): model equals resolved and holds no "
+          f"known floating marker, probe set named, upgrade shadow or manual, runtime null or with a version "
+          f"that holds a number and no known floating marker, {compared}. "
+          f"Not checked: that the probe file exists, that the runtime version is the one installed")
     return 0
 
 

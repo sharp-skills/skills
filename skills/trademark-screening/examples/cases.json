@@ -204,6 +204,7 @@
  {"name": "fees: a sixth extension does not exist", "script": "fees.py", "args": ["--classes", "1", "--us-intent-to-use", "--us-extensions", "6"], "exit": 2},
  {"name": "fees: a negative count", "script": "fees.py", "args": ["--classes", "2", "--us-intent-to-use", "--us-extensions", "-1"], "exit": 2},
  {"name": "fees: a UK series of seven marks does not exist", "script": "fees.py", "args": ["--classes", "1", "--uk-series", "7"], "exit": 2},
+ {"name": "fees: a paper application in the UK, with the price of each further class as its page gives it", "script": "fees.py", "args": ["--classes", "2", "--uk-paper"], "exit": 0, "out": ["GBP    310", "Paper: GBP 250 for one class plus GBP 60 for each additional class"], "not_out": ["confirm on form TM3"]},
  {"name": "fees: insufficient information is charged on every class", "script": "fees.py", "args": ["--classes", "2", "--us-insufficient"], "exit": 0, "out": ["USD    900"]},
  {"name": "fees: so is free-form text", "script": "fees.py", "args": ["--classes", "3", "--us-freeform"], "exit": 0, "out": ["USD   1650"]},
  {"name": "fees: the character fee cannot stand without the free-form fee", "script": "fees.py", "args": ["--classes", "1", "--us-extra-1000", "1"], "exit": 2},

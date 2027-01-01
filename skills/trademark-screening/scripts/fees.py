@@ -134,7 +134,7 @@ def main():
          "Renewal: GBP %d + GBP %d per extra class; GBP 60 more if renewed late. Restoring a lapsed mark "
          "(form TM13): GBP 125 on top of the renewal fee. When each is due: https://www.gov.uk/renew-your-trade-mark"
          % (UK["renewal"], UK["renewal_extra"])
-         + (" Paper: the fees page gives no separate extra-class figure; the general GBP 60 is used, confirm on form TM3."
+         + (" Paper: GBP 250 for one class plus GBP 60 for each additional class (first link)."
             if a.uk_paper and n > 1 else ""))
     show("US (USPTO, Section 1 or 44 application)", "USD",
          us(n, a.us_intent_to_use, a.us_freeform, a.us_insufficient, a.us_extra_1000, a.us_extensions),
