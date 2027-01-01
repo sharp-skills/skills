@@ -40,32 +40,22 @@ Exit codes: 0 = config is safe, 1 = violations, 2 = bad input. Stdlib only.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-from pathlib import Path
+
+import strict_read as S
+
+# Both files belong to the runtime, so they may carry more than is read here. What is read is checked
+# for type: a ratio written as text or a window that is not a positive whole number is bad input.
+# A value of the right type that breaks a rule (a ratio outside (0,1), protect_last_n of 0, a missing
+# field) is a finding.
+COMPACTION = S.record(optional={"model": S.line, "threshold": S.number(), "target_ratio": S.number(),
+                                "protect_last_n": S.whole()}, open=True)
+CONFIG = S.record({"compaction": COMPACTION}, {"enabled": S.flag, "main_model": S.line}, open=True)
+CATALOG = S.mapping(S.record(optional={"context_window": S.whole(1)}, open=True))
 
 
-def die(msg: str) -> "NoReturn":
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(2)
-
-
-def load(path: str, what: str) -> dict:
-    try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read {what} {path}: {exc}")
-    if not isinstance(doc, dict):
-        die(f"{what} must be a JSON object: {path}")
-    return doc
-
-
-def window_of(catalog: dict, name: str) -> "int | None":
-    entry = catalog.get(name)
-    if isinstance(entry, dict):
-        w = entry.get("context_window")
-        return w if isinstance(w, int) and w > 0 else None
-    return None
+def window_of(catalog: dict, name: "str | None") -> "int | None":
+    return catalog.get(name, {}).get("context_window")
 
 
 def main() -> int:
@@ -74,18 +64,14 @@ def main() -> int:
     ap.add_argument("--models", required=True, help="model catalog JSON (name -> context_window)")
     args = ap.parse_args()
 
-    cfg = load(args.config, "config")
-    catalog = load(args.models, "models")
-
-    comp = cfg.get("compaction")
-    if not isinstance(comp, dict):
-        die("config has no 'compaction' object")
+    cfg = S.json_file(args.config, CONFIG)
+    catalog = S.json_file(args.models, CATALOG)
+    comp = cfg["compaction"]
 
     violations: list[str] = []
 
     # 5. enabled
-    enabled = cfg.get("enabled")
-    if enabled is not True:
+    if not cfg.get("enabled", False):
         violations.append(
             "compaction is not enabled — a long run will overflow the main "
             "model window and drop context silently; set enabled:true (or move "
@@ -94,16 +80,16 @@ def main() -> int:
     # 2 + 1. models resolvable, then the window rule
     main_name = cfg.get("main_model")
     comp_name = comp.get("model")
-    main_w = window_of(catalog, main_name) if isinstance(main_name, str) else None
-    comp_w = window_of(catalog, comp_name) if isinstance(comp_name, str) else None
+    main_w = window_of(catalog, main_name)
+    comp_w = window_of(catalog, comp_name)
 
-    if not isinstance(main_name, str) or not main_name:
+    if main_name is None:
         violations.append("main_model is not named")
     elif main_w is None:
         violations.append(
             f"main_model {main_name!r} not in the catalog (or no context_window) "
             f"— cannot verify the window rule")
-    if not isinstance(comp_name, str) or not comp_name:
+    if comp_name is None:
         violations.append(
             "compaction.model is not named — the runtime will fall back to a "
             "default summarizer you didn't choose")
@@ -121,7 +107,7 @@ def main() -> int:
 
     # 3. protect recent turns
     pln = comp.get("protect_last_n")
-    if not (isinstance(pln, int) and not isinstance(pln, bool) and pln > 0):
+    if pln is None or pln <= 0:
         violations.append(
             "protect_last_n must be a positive integer — the freshest turns "
             "must never be compacted out from under the agent")
@@ -129,9 +115,8 @@ def main() -> int:
     # 4. ratios
     thr = comp.get("threshold")
     tgt = comp.get("target_ratio")
-    nums_ok = all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (thr, tgt))
-    if not nums_ok:
-        violations.append("threshold and target_ratio must be numbers in (0,1)")
+    if thr is None or tgt is None:
+        violations.append("threshold and target_ratio must both be given, as numbers in (0,1)")
     else:
         if not 0 < thr < 1:
             violations.append(f"threshold {thr} must be in (0,1)")
@@ -155,9 +140,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

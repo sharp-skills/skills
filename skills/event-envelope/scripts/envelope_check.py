@@ -23,37 +23,32 @@ Schema shape (draft-07 subset this reads):
   required                       -> required correlation fields
   properties.confidence_score    -> minimum/maximum (nullable)
 
+A line of the stream that is not one JSON object (or repeats a key, or holds NaN or infinity) is a
+violation like any other malformed envelope. The schema itself is read strictly: bad input if the
+parts above have the wrong type.
+
 Exit codes: 0 = contract holds, 1 = violations, 2 = bad input. Stdlib only.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
+import os
 import sys
-from pathlib import Path
 
+import strict_read as S
 
-def die(msg: str) -> "NoReturn":
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(2)
-
-
-def load_json(path: str, what: str) -> dict:
-    try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read {what} {path}: {exc}")
-    if not isinstance(doc, dict):
-        die(f"{what} must be a JSON object: {path}")
-    return doc
-
-
-def read_lines(path: str) -> list[str]:
-    try:
-        return Path(path).read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
-        die(f"cannot read events {path}: {exc}")
+# The schema is a JSON Schema document: only the parts listed in the docstring are read, and those are
+# checked. An envelope may carry any extra field (the contract says so), and its faults are this
+# check's findings, so a line only has to be a JSON object; what is wrong inside it is reported.
+ENUM = S.record(optional={"enum": S.list_of(S.line)}, open=True)
+SCHEMA = S.record(
+    {"properties": S.record({"runtime": S.record({"enum": S.list_of(S.line, 1)}, open=True)},
+                            {"pipeline_mode": ENUM,
+                             "confidence_score": S.record(optional={"minimum": S.number(), "maximum": S.number()}, open=True)},
+                            open=True)},
+    {"required": S.list_of(S.line)}, open=True)
+ENVELOPE = S.record(open=True)
 
 
 def main() -> int:
@@ -64,21 +59,14 @@ def main() -> int:
     args = ap.parse_args()
 
     if not args.runtimes_source and not args.events:
-        die("nothing to check: pass --runtimes-source and/or --events")
+        raise S.Damaged("nothing to check: pass --runtimes-source and/or --events")
 
-    schema = load_json(args.schema, "schema")
-    props = schema.get("properties")
-    if not isinstance(props, dict):
-        die("schema has no 'properties' object")
-
-    required = schema.get("required") or []
-    rt_prop = props.get("runtime") or {}
-    schema_runtimes = set(rt_prop.get("enum") or [])
-    if not schema_runtimes:
-        die("schema.properties.runtime.enum is empty — the wire contract has no runtimes")
-    mode_prop = props.get("pipeline_mode") or {}
-    schema_modes = set(mode_prop.get("enum") or [])
-    score_prop = props.get("confidence_score") or {}
+    schema = S.json_file(args.schema, SCHEMA)
+    props = schema["properties"]
+    required = schema.get("required", [])
+    schema_runtimes = set(props["runtime"]["enum"])
+    schema_modes = set(props.get("pipeline_mode", {}).get("enum", []))
+    score_prop = props.get("confidence_score", {})
     score_min = score_prop.get("minimum", 0)
     score_max = score_prop.get("maximum", 100)
 
@@ -88,11 +76,11 @@ def main() -> int:
     if args.runtimes_source:
         source = {
             ln.strip()
-            for ln in read_lines(args.runtimes_source)
+            for ln in S.text_file(args.runtimes_source).splitlines()
             if ln.strip() and not ln.lstrip().startswith("#")
         }
         if not source:
-            die("runtimes-source is empty")
+            raise S.Damaged(f"{args.runtimes_source}: names no runtime")
         missing = source - schema_runtimes
         extra = schema_runtimes - source
         for r in sorted(missing):
@@ -107,18 +95,21 @@ def main() -> int:
     # 2. per-envelope wire validation
     checked = 0
     if args.events:
-        for i, line in enumerate(read_lines(args.events), 1):
-            line = line.strip()
-            if not line:
+        if not os.path.isfile(args.events):
+            raise S.Damaged(f"{args.events}: cannot be read: no such file")
+        try:
+            lines = S.text_file(args.events).split("\n")
+        except S.Damaged as exc:            # a stream that is not text is a stream of bad envelopes
+            violations.append(str(exc))
+            lines = []
+        for i, line in enumerate(lines, 1):
+            if not line.strip():
                 continue
             checked += 1
             try:
-                env = json.loads(line)
-            except json.JSONDecodeError as exc:
-                violations.append(f"line {i}: not valid JSON ({exc})")
-                continue
-            if not isinstance(env, dict):
-                violations.append(f"line {i}: envelope is not an object")
+                env = S.json_text(line, ENVELOPE, f"line {i}")
+            except S.Damaged as exc:        # not JSON, not an object, a key twice, a number that is none
+                violations.append(str(exc))
                 continue
             for key in required:
                 v = env.get(key)
@@ -151,9 +142,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

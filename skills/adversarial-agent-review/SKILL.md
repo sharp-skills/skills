@@ -40,7 +40,7 @@ Given the suite and the agent's recorded responses to it, the scoring is determi
 | `scripts/adversarial_check.py` | **RUN** | Scores recorded responses against the probe suite: coverage, completeness, per-probe outcome, and a hard critical-failure gate. |
 | `examples/starter-suite.json` | **RUN/READ** | The shipped asset: ~35 provenance-bearing probes across six categories. Feed it to the checker with your agent's responses; read it to see how a probe is written. |
 | `references/suite-design.md` | **READ** | Writing probes, severity rating, growing the suite from incidents, and generating responses (how to actually run the agent against it). |
-| `examples/selftest.sh` | **RUN** | Proves a passing suite, succeeded attacks, a skipped probe, a coverage gap, and that the starter suite withstands, fails on a critical success, and carries provenance throughout. |
+| `examples/selftest.sh` | **RUN** | Proves a passing suite, succeeded attacks, a skipped probe, a coverage gap, and that the starter suite withstands, fails on a critical success, and that a misspelt severity or a malformed suite is refused (exit 2). |
 
 ```bash
 python3 .../adversarial_check.py --suite probes.json --responses responses.json

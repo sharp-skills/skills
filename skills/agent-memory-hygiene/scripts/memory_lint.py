@@ -38,11 +38,20 @@ Exit codes: 0 = memory is healthy, 1 = violations, 2 = bad input. Stdlib only.
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from datetime import datetime, timezone
-from pathlib import Path
+
+import strict_read as S
+
+# The store is what this lint inspects, and other tools write it, so an entry may carry more than is
+# read here. A field that is missing, empty or not a date is a finding; a field of the wrong type
+# (a number for a text, an entry that is not an object) is bad input.
+ENTRY = S.record(optional={"id": S.line, "text": S.document, "source": S.document, "updated": S.document,
+                           "created": S.document, "trust": S.document, "type": S.document}, open=True)
+STORE = S.one_of(S.record({"entries": S.list_of(ENTRY)}, open=True), S.list_of(ENTRY))
+MAX_AGE_DAYS = S.whole(0)
+MAX_ENTRIES = S.whole(0)
 
 SECRETS = [
     (re.compile(r"\bsk-[A-Za-z0-9]{16,}"), "API key (sk-...)"),
@@ -56,13 +65,8 @@ UNTRUSTED = {"untrusted", "web", "inbound", "external"}
 AUTHORITATIVE = {"fact", "rule", "policy"}
 
 
-def die(msg: str) -> "NoReturn":
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(2)
-
-
 def parse_ts(v) -> "datetime | None":
-    if not isinstance(v, str) or not v.strip():
+    if not v or not v.strip():
         return None
     s = v.strip().replace("Z", "+00:00")
     try:
@@ -75,35 +79,27 @@ def parse_ts(v) -> "datetime | None":
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--store", required=True, help="memory store JSON")
-    ap.add_argument("--max-age-days", type=int, default=180, help="flag entries older than this")
-    ap.add_argument("--max-entries", type=int, default=500, help="store-size cap")
+    ap.add_argument("--max-age-days", type=S.option(MAX_AGE_DAYS), default=180, help="flag entries older than this")
+    ap.add_argument("--max-entries", type=S.option(MAX_ENTRIES), default=500, help="store-size cap")
     ap.add_argument("--now", help="ISO timestamp treated as 'now' (default: real now)")
     args = ap.parse_args()
 
-    try:
-        doc = json.loads(Path(args.store).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read store {args.store}: {exc}")
-    entries = doc.get("entries") if isinstance(doc, dict) else doc
-    if not isinstance(entries, list):
-        die("store must be a list of entries or an object with 'entries'")
+    doc = S.json_file(args.store, STORE)
+    entries = doc["entries"] if isinstance(doc, dict) else doc
 
     now = parse_ts(args.now) if args.now else datetime.now(timezone.utc)
-    if args.now and now is None:
-        die(f"--now is not a valid ISO timestamp: {args.now!r}")
+    if now is None:
+        raise S.Damaged(f"--now: not a valid ISO timestamp: {args.now!r}")
 
     violations: list[str] = []
     seen: dict[str, str] = {}
 
     for e in entries:
-        if not isinstance(e, dict):
-            violations.append("an entry is not an object")
-            continue
-        eid = e.get("id") or "<no-id>"
-        text = e.get("text") if isinstance(e.get("text"), str) else ""
+        eid = e.get("id", "<no-id>")
+        text = e.get("text", "")
 
         # 1. provenance
-        if not (isinstance(e.get("source"), str) and e["source"].strip()):
+        if not e.get("source", "").strip():
             violations.append(f"{eid}: no 'source' — a fact with no origin can't be trusted or retired on cause")
 
         # 2. freshness
@@ -122,8 +118,8 @@ def main() -> int:
                 break
 
         # 4. no poison (untrusted recorded as authoritative)
-        trust = str(e.get("trust", "")).lower()
-        etype = str(e.get("type", "")).lower()
+        trust = e.get("trust", "").lower()
+        etype = e.get("type", "").lower()
         if trust in UNTRUSTED and etype in AUTHORITATIVE:
             violations.append(
                 f"{eid}: sourced from {trust!r} but stored as {etype!r} — untrusted "
@@ -153,9 +149,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

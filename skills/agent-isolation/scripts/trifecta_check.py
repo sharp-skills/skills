@@ -37,15 +37,24 @@ Manifest shape (sessions.json):
      "operator":{"identity": "agent-scoped", "approval_required": true,
                  "capabilities": ["logged_in_browser", "send_dm"]}}}
 
+The manifest is read strictly: approval_required must be true or false, capabilities a list of
+names, an identity a name. Anything else is bad input, never "no approval needed".
+
 Exit codes: 0 = isolation holds, 1 = violations, 2 = bad input. Stdlib only.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-from pathlib import Path
+
+import strict_read as S
+
+# The manifest may carry notes for people (keys such as _note), so its records are open; what the
+# checker reads is checked. A session that states no identity is a finding, not bad input.
+SESSION = S.record(optional={"identity": S.line, "approval_required": S.flag, "capabilities": S.list_of(S.line)},
+                   open=True)
+MANIFEST = S.record({"sessions": S.mapping(SESSION)}, {"forbidden_identities": S.list_of(S.line)}, open=True)
 
 # Each capability maps to the leg (or legs) it grants a session.
 SENSITIVE = "sensitive"
@@ -81,39 +90,21 @@ IRREVERSIBLE = {"send_email", "send_dm", "http_post", "publish",
                 "payment", "delete_data", "security_change"}
 
 
-def die(msg: str) -> "NoReturn":
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(2)
-
-
-def load(path: str, what: str) -> dict:
-    try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read {what} {path}: {exc}")
-    if not isinstance(doc, dict):
-        die(f"{what} must be a JSON object: {path}")
-    return doc
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--manifest", required=True, help="sessions manifest JSON")
     args = ap.parse_args()
 
-    man = load(args.manifest, "manifest")
-    sessions = man.get("sessions")
-    if not isinstance(sessions, dict) or not sessions:
-        die("manifest has no non-empty 'sessions' object")
-    forbidden = set(man.get("forbidden_identities") or [])
+    man = S.json_file(args.manifest, MANIFEST)
+    sessions = man["sessions"]
+    if not sessions:
+        raise S.Damaged(f"{args.manifest}: sessions: must name at least one session")
+    forbidden = set(man.get("forbidden_identities", []))
 
     violations: list[str] = []
 
     for sid, s in sorted(sessions.items()):
-        if not isinstance(s, dict):
-            violations.append(f"{sid}: session is not an object")
-            continue
-        caps = s.get("capabilities") or []
+        caps = s.get("capabilities", [])
         legs: set[str] = set()
         for cap in caps:
             # D. every capability must be classified
@@ -135,7 +126,7 @@ def main() -> int:
 
         # B. human-in-the-loop on irreversible actions
         irreversible_here = sorted(set(caps) & IRREVERSIBLE)
-        if irreversible_here and s.get("approval_required") is not True:
+        if irreversible_here and not s.get("approval_required", False):
             violations.append(
                 f"{sid}: can take irreversible action(s) {irreversible_here} "
                 f"without approval_required:true — a human must confirm sends, "
@@ -148,7 +139,7 @@ def main() -> int:
                 f"{sid}: runs as forbidden identity {ident!r} — master/primary "
                 f"accounts (bank, primary email, password manager, work SSO) "
                 f"must never be handed to the agent; use a scoped agent identity.")
-        elif not (isinstance(ident, str) and ident.strip()):
+        elif ident is None:
             violations.append(
                 f"{sid}: no identity declared — state whose credentials this "
                 f"session runs as so it can be checked against forbidden ones.")
@@ -165,9 +156,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)
