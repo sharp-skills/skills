@@ -33,7 +33,8 @@ A file is described by:
 cases.json may also hold "shown": every script command that the skill's own texts show must run.
   in       the texts, as patterns from the skill's folder ("SKILL.md", "references/*.md")
   replace  [[old, new], ...] applied to each command found, in order: placeholders made real
-  skip     a command that still holds one of these texts, or a <placeholder>, is not run
+  skip     a command that still holds one of these texts is not run; every other one is run as
+           it stands, also one that still holds a <placeholder>: none is passed over in silence
 A command is what stands between backticks from "scripts/<name>.py" on, with arguments after it
 (the bare name of a script is not a command). Each runs in a fresh copy
 of the skill, from the skill's folder, and must end with exit 0.
@@ -207,7 +208,7 @@ def shown_commands(skill, shown):
                 for old, new in shown.get("replace", []):
                     line = line.replace(old, new)
                 argv = None
-                if "<" not in line and not any(t in line for t in shown.get("skip", [])):
+                if not any(t in line for t in shown.get("skip", [])):
                     try:
                         argv = shlex.split(line)
                     except ValueError:

@@ -131,7 +131,7 @@ def check_log(path):
     """Validate a filled-in query log. Returns (problems, summary_lines). A file that is not a log at all
     (another heading, a row with too many or too few cells, an open quote, a line break inside a cell)
     is S.Damaged: no row of it is trusted. A row that breaks the rules of LogRow is a problem, named
-    with its line: every such row is listed, and none of them is counted."""
+    with its line: every such row is listed, and its numbers are not added to the totals."""
     rows = S.csv_file(places.regular(path, places.MAX_LEDGER), LOG.columns)
     problems, by_status, per_source = [], {}, {}
     register_run = False
@@ -147,7 +147,7 @@ def check_log(path):
         register_run = register_run or (st == "run" and is_register(r["source"]))
         if st in ("run", "cut off"):
             src["run" if st == "run" else "cut"] += 1
-            if not (tot.isascii() and op.isascii() and tot.isdigit() and op.isdigit() and int(op) <= int(tot)):
+            if found:               # LogRow alone decides which numbers may be read
                 continue
             if st == "run":
                 src["total"] += int(tot)
