@@ -25,13 +25,19 @@ search has BLANK counts, never 0.
 import argparse
 import csv
 import datetime
+import io
 import os
 import re
 import sys
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import places  # noqa: E402
+import strict_read as S  # noqa: E402
+
+# What this script reads: the query log (a CSV file with exactly these columns) and, through places.py, the
+# ledger and the report (text). Numbers on the command line are Nice classes.
+COLUMNS = ("date_run", "source", "query_or_image", "filters", "total_results", "results_opened", "status", "notes")
+CLASS = S.whole(1, 45)
 
 SWAPS = [("ph", "f"), ("f", "ph"), ("c", "k"), ("k", "c"), ("ck", "k"), ("qu", "kw"), ("kw", "qu"),
          ("x", "ks"), ("ks", "x"), ("s", "z"), ("z", "s"), ("y", "i"), ("i", "y"), ("ee", "ea"),
@@ -42,7 +48,6 @@ DIGITS = {"0": "zero", "1": "one", "2": "two", "3": "three", "4": "four", "5": "
 WORDS_TO_DIGIT = {"to": "2", "too": "2", "two": "2", "for": "4", "four": "4", "ate": "8", "eight": "8"}
 AFFIXES_PRE = ("the", "my", "get", "go", "i", "e")
 AFFIXES_SUF = ("ly", "ify", "io", "app", "hq", "hub", "labs", "ai")
-COLUMNS = ["date_run", "source", "query_or_image", "filters", "total_results", "results_opened", "status", "notes"]
 STATUSES = ("run", "not run", "failed", "cut off", "refused by site")
 OFFICES = {
     "us": "USPTO trademark search, https://tmsearch.uspto.gov (field-tag mode): the queries above",
@@ -81,21 +86,17 @@ def cell(text):
 
 
 def check_log(path):
-    """Validate a filled-in query log. Returns (problems, summary_lines)."""
+    """Validate a filled-in query log. Returns (problems, summary_lines). A file that is not a log at all
+    (another heading, a row with too many or too few cells, an open quote, a line break inside a cell)
+    is S.Damaged: no row of it is trusted."""
     num = lambda v: re.fullmatch(r"[0-9]{1,9}", v) is not None       # isdigit() also accepts signs int() cannot read
-    try:
-        rows = list(csv.DictReader(places.read_text(path, places.MAX_LEDGER).splitlines()))
-    except (OSError, UnicodeDecodeError, csv.Error) as exc:
-        return ["%s: cannot be read as a query log (%s)" % (path, str(exc)[:100])], []
-    if not rows or any(not isinstance(rows[0].get(c), str) for c in COLUMNS) or \
-            any(not isinstance(r.get(c), str) for r in rows for c in COLUMNS):
-        return ["%s: not a query log (needs the columns %s)" % (path, ", ".join(COLUMNS))], []
+    rows = S.csv_file(places.regular(path, places.MAX_LEDGER), COLUMNS)
     problems, by_status, per_source = [], {}, {}
     register_run = False
-    for n, r in enumerate(rows, 2):
-        st = (r["status"] or "").strip().lower()
-        tot, op = (r["total_results"] or "").strip(), (r["results_opened"] or "").strip()
-        where = "line %d (%s: %s)" % (n, r["source"], r["query_or_image"][:40])
+    for r in rows:
+        st = r["status"].strip().lower()
+        tot, op = r["total_results"].strip(), r["results_opened"].strip()
+        where = "line %d (%s: %s)" % (r["line"], r["source"], r["query_or_image"][:40])
         if st not in STATUSES:
             problems.append("%s: status %r is not one of: %s" % (where, r["status"], ", ".join(STATUSES)))
             continue
@@ -104,7 +105,10 @@ def check_log(path):
         register_run = register_run or (st == "run" and is_register(r["source"]))
         if st in ("run", "cut off"):
             src["run" if st == "run" else "cut"] += 1
-            if not is_date((r["date_run"] or "").strip()):
+            if not r["query_or_image"].strip():
+                problems.append("%s: status %r needs the query typed, or the image searched with, in query_or_image"
+                                % (where, st))
+            if not is_date(r["date_run"].strip()):
                 problems.append("%s: status %r needs date_run (YYYY-MM-DD)" % (where, st))
             if not num(tot):
                 problems.append("%s: status %r needs the result count seen on the page in total_results; "
@@ -123,7 +127,7 @@ def check_log(path):
             if tot or op:
                 problems.append("%s: status %r but counts are filled in (%r, %r). Leave them BLANK: "
                                 "a number here reads as a search result nobody saw" % (where, st, tot, op))
-            if st in ("failed", "refused by site") and not (r["notes"] or "").strip():
+            if st in ("failed", "refused by site") and not r["notes"].strip():
                 problems.append("%s: status %r needs a note saying what happened" % (where, st))
     lines = ["Queries: %d in the log; %s." % (len(rows), "; ".join("%d %s" % (by_status[k], k)
                                                                      for k in STATUSES if k in by_status))]
@@ -231,13 +235,12 @@ def main():
         if len(a.verify) > 2:
             ap.error("--verify takes the ledger and the report")
         problems, tally = places.verify(a.verify[0], a.verify[1] if len(a.verify) == 2 else None)
-        if tally:
-            print(tally)
+        print(tally)
         for pr in problems:
             print("FIX: " + pr)
         if problems:
             print("FAIL (%d): fix each line above in the ledger or the report, then run this again." % len(problems))
-            sys.exit(1 if tally else 2)
+            sys.exit(1)
         print("PASS: the planned places were done%s. Keep 'none' limited to the places read, in the summary too."
               % ("" if len(a.verify) == 1 else " and the report agrees with the ledger"))
         if len(a.verify) == 1:
@@ -251,17 +254,15 @@ def main():
             print("LOG ERROR: " + pr)
         if problems:
             print("FAIL: fix the log before reporting; the report must repeat the lines above, not better ones.")
-            sys.exit(1 if lines else 2)
+            sys.exit(1)
         print("PASS: log is consistent. Paste the lines above under Scope; anything not 'run' goes under Not checked.")
         return
     if not a.name:
         ap.error("give a name, or --verify LEDGER REPORT, or --check LOG")
     try:
-        a.classes = [int(c) for part in a.classes for c in re.split(r"[,;\s]+", part) if c]
-    except ValueError:
-        ap.error("--classes takes numbers, e.g. --classes 9 42")
-    if any(not 1 <= c <= 45 for c in a.classes):
-        ap.error("Nice classes run from 1 to 45")
+        a.classes = [S.json_text(c, CLASS, "--classes") for part in a.classes for c in re.split(r"[,;\s]+", part) if c]
+    except S.Damaged:
+        ap.error("--classes takes Nice class numbers from 1 to 45, written plainly, e.g. --classes 9 42")
     try:
         a.name = places.clean_name(a.name)
     except ValueError as exc:
@@ -368,7 +369,6 @@ def main():
         print("No ledger was written: pass --ledger FILE for a name or logo check.")
     if a.log:
         path = os.path.abspath(a.log)
-        import io
         buf = io.StringIO(newline="")
         wr = csv.writer(buf)
         wr.writerow(COLUMNS)
@@ -384,4 +384,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    S.run(main)
