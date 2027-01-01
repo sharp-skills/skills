@@ -72,7 +72,7 @@ No proof of use or specimen is asked for at filing on the pages read. Whether an
 
 ## 7. ™ and ®
 
-It is an offence to represent falsely that a mark is registered, or to misstate the goods it is registered for; using the word "registered" or a symbol implying registration counts, unless it refers to a registration elsewhere that really covers those goods (Trade Marks Act 1994 s.95, https://www.legislation.gov.uk/ukpga/1994/26/section/95). Use ™ until the UK certificate is issued, and ® only for the registered goods and services.
+It is an offence to represent falsely that a mark is registered, or to misstate the goods it is registered for; using the word "registered" or a symbol implying registration counts, unless it refers to a registration elsewhere that really covers those goods. The offence needs a person who knows, or has reason to believe, that the claim is false (Trade Marks Act 1994 s.95(1), https://www.legislation.gov.uk/ukpga/1994/26/section/95). Use ™ until the UK certificate is issued, and ® only for the registered goods and services.
 
 ## 8. Scam letters
 

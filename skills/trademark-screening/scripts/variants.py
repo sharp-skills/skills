@@ -24,13 +24,20 @@ search has BLANK counts, never 0.
 """
 import argparse
 import csv
+import datetime
+import io
 import os
 import re
 import sys
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import places  # noqa: E402
+import strict_read as S  # noqa: E402
+
+# What this script reads: the query log (a CSV file with exactly these columns) and, through places.py, the
+# ledger and the report (text). Numbers on the command line are Nice classes.
+COLUMNS = ("date_run", "source", "query_or_image", "filters", "total_results", "results_opened", "status", "notes")
+CLASS = S.whole(1, 45)
 
 SWAPS = [("ph", "f"), ("f", "ph"), ("c", "k"), ("k", "c"), ("ck", "k"), ("qu", "kw"), ("kw", "qu"),
          ("x", "ks"), ("ks", "x"), ("s", "z"), ("z", "s"), ("y", "i"), ("i", "y"), ("ee", "ea"),
@@ -41,7 +48,6 @@ DIGITS = {"0": "zero", "1": "one", "2": "two", "3": "three", "4": "four", "5": "
 WORDS_TO_DIGIT = {"to": "2", "too": "2", "two": "2", "for": "4", "four": "4", "ate": "8", "eight": "8"}
 AFFIXES_PRE = ("the", "my", "get", "go", "i", "e")
 AFFIXES_SUF = ("ly", "ify", "io", "app", "hq", "hub", "labs", "ai")
-COLUMNS = ["date_run", "source", "query_or_image", "filters", "total_results", "results_opened", "status", "notes"]
 STATUSES = ("run", "not run", "failed", "cut off", "refused by site")
 OFFICES = {
     "us": "USPTO trademark search, https://tmsearch.uspto.gov (field-tag mode): the queries above",
@@ -51,50 +57,105 @@ OFFICES = {
 }
 
 
-def check_log(path):
-    """Validate a filled-in query log. Returns (problems, summary_lines)."""
-    num = lambda v: re.fullmatch(r"[0-9]{1,9}", v) is not None       # isdigit() also accepts signs int() cannot read
+# The rows of a log that searched a trade mark register, not the web or a store: the source is one of the
+# names this script writes into a new log, or it is marked by the person as "register: <office>". The
+# source is not searched for telling words: "web search for trademarks" is a web search.
+REGISTERS = ("USPTO trademark search", "UK IPO search", "TMview", "WIPO Global Brand Database", "Madrid Monitor")
+REGISTER_MARK = "register:"
+
+
+def is_register(source):
+    low = re.sub(r"\s+", " ", source.strip().lower())
+    return low in [r.lower() for r in REGISTERS] or (low.startswith(REGISTER_MARK) and places.words_of(low[len(REGISTER_MARK):]) != [])
+
+
+def is_date(text):
+    """A real calendar day written YYYY-MM-DD, and nothing after it."""
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+        return False
     try:
-        rows = list(csv.DictReader(places.read_text(path, places.MAX_LEDGER).splitlines()))
-    except (OSError, UnicodeDecodeError, csv.Error) as exc:
-        return ["%s: cannot be read as a query log (%s)" % (path, str(exc)[:100])], []
-    if not rows or any(not isinstance(rows[0].get(c), str) for c in COLUMNS) or \
-            any(not isinstance(r.get(c), str) for r in rows for c in COLUMNS):
-        return ["%s: not a query log (needs the columns %s)" % (path, ", ".join(COLUMNS))], []
-    problems, by_status, per_source = [], {}, {}
-    total = opened = 0
-    for n, r in enumerate(rows, 2):
-        st = (r["status"] or "").strip().lower()
-        tot, op = (r["total_results"] or "").strip(), (r["results_opened"] or "").strip()
-        where = "line %d (%s: %s)" % (n, r["source"], r["query_or_image"][:40])
+        datetime.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def cell(text):
+    """A CSV cell that a spreadsheet shows as text: one starting with = + - @ would be run as a formula."""
+    return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+
+
+class LogRow(S.Shape):
+    """One row of a query log, {column: cell}: its status is one of STATUSES, and the other cells agree
+    with it. The rules run across cells, so they are written here and not as a record of cells."""
+    def problems(self, r):
+        """What is wrong with the row, each as a sentence; empty if nothing is."""
+        num = lambda v: re.fullmatch(r"[0-9]{1,9}", v) is not None       # isdigit() also accepts signs int() cannot read
+        st = r["status"].strip().lower()
+        tot, op = r["total_results"].strip(), r["results_opened"].strip()
         if st not in STATUSES:
-            problems.append("%s: status %r is not one of: %s" % (where, r["status"], ", ".join(STATUSES)))
+            return ["status %r is not one of: %s" % (r["status"], ", ".join(STATUSES))]
+        found = []
+        if st in ("run", "cut off"):
+            if not r["query_or_image"].strip():
+                found.append("status %r needs the query typed, or the image searched with, in query_or_image" % st)
+            if not is_date(r["date_run"].strip()):
+                found.append("status %r needs date_run (YYYY-MM-DD)" % st)
+            if not num(tot):
+                found.append("status %r needs the result count seen on the page in total_results; "
+                             "if no count was seen, the status is 'failed'" % st)
+            elif not num(op):
+                found.append("results_opened must be a number (0 if none were opened)")
+            elif int(op) > int(tot):
+                found.append("results_opened (%s) is more than total_results (%s)" % (op, tot))
+        else:
+            if tot or op:
+                found.append("status %r but counts are filled in (%r, %r). Leave them BLANK: "
+                             "a number here reads as a search result nobody saw" % (st, tot, op))
+            if st in ("failed", "refused by site") and not r["notes"].strip():
+                found.append("status %r needs a note saying what happened" % st)
+        return found
+
+    def __call__(self, value, place=""):
+        found = self.problems(value)
+        if found:
+            raise S.Damaged((place + ": " if place else "") + found[0])
+        return value
+
+
+# The query log as a whole: what a filled log must be for --check to count its searches.
+LOG = S.table(COLUMNS, LogRow())
+
+
+def check_log(path):
+    """Validate a filled-in query log. Returns (problems, summary_lines). A file that is not a log at all
+    (another heading, a row with too many or too few cells, an open quote, a line break inside a cell)
+    is S.Damaged: no row of it is trusted. A row that breaks the rules of LogRow is a problem, named
+    with its line: every such row is listed, and none of them is counted."""
+    rows = S.csv_file(places.regular(path, places.MAX_LEDGER), LOG.columns)
+    problems, by_status, per_source = [], {}, {}
+    register_run = False
+    for r in rows:
+        st = r["status"].strip().lower()
+        tot, op = r["total_results"].strip(), r["results_opened"].strip()
+        found = LOG.row.problems(r)
+        problems += ["line %d: %s  (%s: %s)" % (r["line"], p, r["source"], r["query_or_image"][:40]) for p in found]
+        if st not in STATUSES:
             continue
         by_status[st] = by_status.get(st, 0) + 1
-        src = per_source.setdefault(r["source"], {"run": 0, "cut": 0, "other": 0, "total": 0, "opened": 0})
+        src = per_source.setdefault(r["source"], {"run": 0, "cut": 0, "other": 0, "total": 0, "opened": 0, "seen": 0})
+        register_run = register_run or (st == "run" and is_register(r["source"]))
         if st in ("run", "cut off"):
             src["run" if st == "run" else "cut"] += 1
-            if not re.match(r"^\d{4}-\d{2}-\d{2}", (r["date_run"] or "").strip()):
-                problems.append("%s: status %r needs date_run (YYYY-MM-DD)" % (where, st))
-            if not num(tot):
-                problems.append("%s: status %r needs the result count seen on the page in total_results; "
-                                "if no count was seen, the status is 'failed'" % (where, st))
-            elif not num(op):
-                problems.append("%s: results_opened must be a number (0 if none were opened)" % where)
-            elif int(op) > int(tot):
-                problems.append("%s: results_opened (%s) is more than total_results (%s)" % (where, op, tot))
-            else:
-                total += int(tot)
-                opened += int(op)
+            if not (tot.isascii() and op.isascii() and tot.isdigit() and op.isdigit() and int(op) <= int(tot)):
+                continue
+            if st == "run":
                 src["total"] += int(tot)
                 src["opened"] += int(op)
+            else:                   # not all of these results were read: they stay out of the totals
+                src["seen"] += int(tot)
         else:
             src["other"] += 1
-            if tot or op:
-                problems.append("%s: status %r but counts are filled in (%r, %r). Leave them BLANK: "
-                                "a number here reads as a search result nobody saw" % (where, st, tot, op))
-            if st in ("failed", "refused by site") and not (r["notes"] or "").strip():
-                problems.append("%s: status %r needs a note saying what happened" % (where, st))
     lines = ["Queries: %d in the log; %s." % (len(rows), "; ".join("%d %s" % (by_status[k], k)
                                                                      for k in STATUSES if k in by_status))]
     for name, v in per_source.items():
@@ -104,12 +165,14 @@ def check_log(path):
                 name, v["run"], v["total"], v["opened"],
                 "; %d not completed" % v["other"] if v["other"] else "", cut))
         elif v["cut"]:
-            lines.append("%s: NOT CHECKED, no query was completed (%d results seen, %d opened%s)." % (
-                name, v["total"], v["opened"], cut))
+            lines.append("%s: NOT CHECKED, no query was completed (%d results shown by the cut-off searches%s)." % (
+                name, v["seen"], cut))
         else:
             lines.append("%s: NOT CHECKED (%d queries not run, failed or refused)." % (name, v["other"]))
-    if not by_status.get("run"):
-        lines.append("No register was searched. Title the report 'analysis only: no register searched'.")
+    if not register_run:
+        lines.append("No register was searched. Title the report 'analysis only: no register searched'. (A row counts "
+                     "as a register search when its status is 'run' and its source is exactly one of: %s; for any other "
+                     "office write the source as '%s <office>'.)" % (", ".join(REGISTERS), REGISTER_MARK))
     return problems, lines
 
 
@@ -189,7 +252,8 @@ def main():
     ap.add_argument("--kind", choices=places.KINDS, help="what the name is for: picks the places to open")
     ap.add_argument("--what", default="", help='what is sold, in a few words, e.g. "invoicing app for plumbers"')
     ap.add_argument("--store", nargs="*", default=[], metavar="CC",
-                    help="two-letter country codes of the app stores to search (default: from --countries)")
+                    help="two-letter country codes of the app and podcast stores to search (default: from --countries); "
+                         "the map is always searched in the countries of --countries")
     ap.add_argument("--ledger", metavar="FILE", help="write the places as a ledger to fill while searching")
     ap.add_argument("--verify", nargs="+", metavar=("LEDGER", "REPORT"),
                     help="check a filled ledger against the finished report (give both files)")
@@ -198,13 +262,12 @@ def main():
         if len(a.verify) > 2:
             ap.error("--verify takes the ledger and the report")
         problems, tally = places.verify(a.verify[0], a.verify[1] if len(a.verify) == 2 else None)
-        if tally:
-            print(tally)
+        print(tally)
         for pr in problems:
             print("FIX: " + pr)
         if problems:
             print("FAIL (%d): fix each line above in the ledger or the report, then run this again." % len(problems))
-            sys.exit(1 if tally else 2)
+            sys.exit(1)
         print("PASS: the planned places were done%s. Keep 'none' limited to the places read, in the summary too."
               % ("" if len(a.verify) == 1 else " and the report agrees with the ledger"))
         if len(a.verify) == 1:
@@ -218,17 +281,15 @@ def main():
             print("LOG ERROR: " + pr)
         if problems:
             print("FAIL: fix the log before reporting; the report must repeat the lines above, not better ones.")
-            sys.exit(1 if lines else 2)
+            sys.exit(1)
         print("PASS: log is consistent. Paste the lines above under Scope; anything not 'run' goes under Not checked.")
         return
     if not a.name:
         ap.error("give a name, or --verify LEDGER REPORT, or --check LOG")
     try:
-        a.classes = [int(c) for part in a.classes for c in re.split(r"[,;\s]+", part) if c]
-    except ValueError:
-        ap.error("--classes takes numbers, e.g. --classes 9 42")
-    if any(not 1 <= c <= 45 for c in a.classes):
-        ap.error("Nice classes run from 1 to 45")
+        a.classes = [S.json_text(c, CLASS, "--classes") for part in a.classes for c in re.split(r"[,;\s]+", part) if c]
+    except S.Damaged:
+        ap.error("--classes takes Nice class numbers from 1 to 45, written plainly, e.g. --classes 9 42")
     try:
         a.name = places.clean_name(a.name)
     except ValueError as exc:
@@ -276,6 +337,7 @@ def main():
     todo = [r for r in rows if r["outcome"] == "?"]
     print("\n1. FIRST: the exact name where such products live, in the person's own market (kind: %s)" % kind)
     print("   Asking for this check is the consent to look the name up: run all of it, ask nothing first.")
+    print("   ONE EXCEPTION: the person called the name confidential. Then ask before the first search.")
     print("   WEB SEARCHES: type each query exactly as printed (capitals and quotes kept, nothing added).")
     print("   ADDRESSES: open each with the PAGE-FETCH or BROWSER tool. NEVER curl, wget or a script: a sandboxed")
     print("   shell has no network, and its failure says nothing about the site. After each, fill its ledger line.")
@@ -334,20 +396,19 @@ def main():
         print("No ledger was written: pass --ledger FILE for a name or logo check.")
     if a.log:
         path = os.path.abspath(a.log)
-        import io
         buf = io.StringIO(newline="")
         wr = csv.writer(buf)
         wr.writerow(COLUMNS)
         for label, q in queries if "us" in countries else []:
-            wr.writerow(["", "USPTO trademark search", q, label, "", "", "not run", ""])
-        registers = [src for c, src in (("uk", "UK IPO search"), ("eu", "TMview"), ("intl", "WIPO Global Brand Database"),
-                                        ("intl", "Madrid Monitor")) if c in countries]
+            wr.writerow(["", REGISTERS[0], q, label, "", "", "not run", ""])
+        registers = [REGISTERS[n] for c, n in (("uk", 1), ("eu", 2), ("intl", 3), ("intl", 4)) if c in countries]
         for v in plain:
             for src in ["web search", "app stores"] + registers:
-                wr.writerow(["", src, v, "", "", "", "not run", ""])
+                wr.writerow(["", src, cell(v), "", "", "", "not run", ""])
         path = write_new(path, buf.getvalue())
-        print("wrote %s (every row starts as 'not run'; statuses: %s)" % (path, ", ".join(STATUSES)))
+        print("wrote %s (every row starts as 'not run'; statuses: %s). Keep the source names as written; a search "
+              "of another office's register gets the source '%s <office>'" % (path, ", ".join(STATUSES), REGISTER_MARK))
 
 
 if __name__ == "__main__":
-    main()
+    S.run(main)

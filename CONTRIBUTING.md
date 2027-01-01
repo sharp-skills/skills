@@ -34,17 +34,42 @@ Scripts are checked like any other code. Every pull request, and every push to `
 
 - `sh scripts/ci/semgrep_check.sh` scans the Python, shell, JavaScript, TypeScript and YAML files with Semgrep.
   A file of these kinds that the scan skipped fails the check, and so does a file of a kind it does not know.
-- `python3 scripts/ci/fuzz_skills.py` repeats every call your `examples/selftest.sh` makes to the skill's scripts,
-  with the same arguments, environment, standard input and temporary files, and damages the inputs one at a time. A script may
-  refuse such input with its own message and a non-zero exit code. What fails the check: a Python traceback, a
-  hang, and exit 0 on a JSON or JSON-lines input that can no longer be parsed.
+- `python3 scripts/ci/damage_cases.py` runs every call listed in a skill's `examples/cases.json` and damages its
+  inputs one at a time: by bytes (cut, emptied, not UTF-8, over-deep nesting) and by value (each value replaced by
+  one of the wrong type, out of range, infinite, with a control character; a key dropped or added; in a CSV file each
+  cell replaced by odd text, where the file is declared as a `table` with a row shape). Every declared input of
+  every case is damaged on its own, also when two inputs have the same content. What fails the
+  check: a crash, a hang, and a damaged input that is not refused the way the case declares (exit 2 and the
+  reader's message, unless the case says otherwise).
 
 Neither check proves that a script is right: a wrong verdict on input that is valid but odd, or on free text, goes
-unnoticed, and so does a branch that the self-test never takes.
+unnoticed, and so does a branch that no case takes.
 
-Every file under `scripts/` has to be exercised this way, so a skill with scripts needs a self-test that runs each
-of them on a file or on standard input. The few exceptions are listed, each with its reason, in
-`scripts/ci/fuzz-exceptions.txt`. Self-tests keep temporary files in a folder made with `mktemp -d`.
+How a skill with scripts is built, so that the second check can hold:
+
+- **One reader.** A script reads JSON, JSON lines and CSV only through `strict_read.py`, and declares at its top
+  the shape of every file, line, standard input and numeric option it reads. A value is accepted only if it matches:
+  text where a number is expected, `NaN`, infinity, a fraction for a count, an unknown key in a settings file or a
+  rule of the wrong shape is refused with `file: place: what is wrong` and exit 2. Nothing is skipped or replaced by
+  a default. Settings (configs, budgets, rules) are closed records; data that other tools write and may extend
+  (traces, envelopes, registries) is open, and what the script uses of it is still checked.
+- **One way to ask a helper model.** A script that runs a helper command does it through `ask_helper.py`: the answer
+  counts only if the command ended with exit 0 and its output holds exactly one top-level JSON object that matches
+  the declared shape. Otherwise the script goes on without the helper and says which rule failed.
+- **One list of calls.** `examples/cases.json` lists every call of the skill's scripts: arguments, standard input,
+  environment, every data file it reads (also outside the skill folder) and the expected result. `examples/selftest.sh`
+  runs exactly this list (`examples/run_cases.py`), and so does the check, which starts the scripts itself. A script
+  without a case, a data fixture no case declares, and a file a script reads without the case declaring it all fail
+  the check.
+- **Shared files are copies.** The masters are in `scripts/shared/`: `strict_read.py`, `ask_helper.py`,
+  `run_cases.py`, `selftest.sh`. A skill is installed alone, so it carries copies; a copy that differs by a byte
+  fails the check. Change the master, then copy it.
+
+The few exceptions (a module with no call of its own, a script whose job is to repair raw text and so decodes it
+itself) are listed, each with its reason, in `scripts/ci/damage-exceptions.txt`.
+
+The check trusts the case file to describe what the script reads. It does not notice a value that a script reads
+correctly and then uses wrongly, and it damages only the values that are present in the declared inputs.
 Run both checks locally before you push; `sh scripts/ci/selftest.sh` shows what each of them catches.
 
 A skill is **not acceptable** when it contains:

@@ -9,7 +9,7 @@ namesake that decides it, and how sure the evidence is.>
 ## 1. What was found
 
 <!-- Closest mark on the same goods first. Registers, app stores, companies, sites: one table.
-     Every "found" line of the ledger has a row here, with its link; another line of business: risk Low, unless the well-known marks rule in assess.md rates it higher.
+     Every "found" line of the ledger has a row here, with its link pasted exactly as the ledger has it; another line of business: risk Low, unless the well-known marks rule in assess.md rates it higher.
      Every cell copied from a page opened now, or "quoted from <source>". Unknown: "not shown; see <where>". -->
 
 | Name | Where found | Record no. | Owner | Status | Classes / goods | Link | Opened or quoted | Risk |

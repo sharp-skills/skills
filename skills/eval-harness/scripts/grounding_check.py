@@ -32,12 +32,11 @@ Stdlib only.
 from __future__ import annotations
 
 import argparse
-import json
 import re
-import shlex
-import subprocess
 import sys
-from pathlib import Path
+
+import ask_helper
+import strict_read as S
 
 STOP = {
     "the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "for", "with",
@@ -46,19 +45,16 @@ STOP = {
 }
 
 
-def die(msg: str) -> "NoReturn":
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(2)
+ENTAILS = ("yes", "no", "partial")      # the only verdicts the entailment verifier may give
 
-
-def load(path: str, what: str) -> dict:
-    try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read {what} {path}: {exc}")
-    if not isinstance(doc, dict):
-        die(f"{what} must be a JSON object: {path}")
-    return doc
+# What this script reads. The output is what is inspected: it must hold a list of claims, and a claim
+# that is not of the form below is a finding. The context is the caller's input.
+OUTPUT = S.record({"claims": S.list_of(S.anything, 1)}, open=True)
+CLAIM = S.record(optional={"id": S.line, "text": S.document, "sources": S.list_of(S.line)}, open=True)
+CONTEXT = S.record({"sources": S.mapping(S.record(optional={"text": S.document}, open=True))}, open=True)
+SUPPORT = S.number(0, 1)
+# The entailment verifier's answer; the verdict word is compared without regard to capitals.
+ENTAILMENT = S.record({"entails": S.line}, {"evidence": S.document})
 
 
 def terms(text: str) -> set[str]:
@@ -73,7 +69,8 @@ def entailment_layer(passed: list[tuple[str, str, str]], cmd: str) -> tuple[list
     first), following cross-model-verification's discipline (author != verifier).
     For each surviving claim it asks the external model a closed question and
     collects an ADVISORY finding when the verdict is 'no' or 'partial'. Fails
-    SOFT: any error degrades to the lexical result with a note, and the layer
+    SOFT: any problem (no answer in time, an exit code other than 0, output that is
+    not exactly one verdict object) degrades to the lexical result with a note, and the layer
     never changes the exit code — promote it to a gate only after calibration
     (see references/grounding-design.md).
 
@@ -88,18 +85,14 @@ def entailment_layer(passed: list[tuple[str, str, str]], cmd: str) -> tuple[list
             '{"entails": "yes|no|partial", "evidence": "the supporting sentence or \'\'"}.'
             f"\n\nCLAIM:\n{claim_text[:2000]}\n\nSOURCE:\n{source_text[:6000]}"
         )
-        try:
-            r = subprocess.run(shlex.split(cmd) + [prompt],
-                               capture_output=True, text=True, timeout=120)
-            a, b = r.stdout.find("{"), r.stdout.rfind("}")
-            verdict = json.loads(r.stdout[a:b + 1]) if a != -1 and b != -1 else None
-            if not isinstance(verdict, dict):
-                raise ValueError("no JSON object in verifier output")
-        except Exception as exc:
-            return [], [f"entailment verifier unavailable ({type(exc).__name__}) — "
+        verdict, why = ask_helper.ask(cmd, prompt, ENTAILMENT)
+        ent = verdict["entails"].strip().lower() if verdict else None
+        if verdict and ent not in ENTAILS:      # an answer without the verdict that was asked for is no answer
+            why = f"the answer: entails: must be one of: {', '.join(ENTAILS)}"
+        if why:
+            return [], [f"entailment verifier unavailable ({why}) — "
                         f"kept the lexical result (control arm); exit code unaffected"]
         ran += 1
-        ent = str(verdict.get("entails", "")).lower()
         if ent in ("no", "partial"):
             findings.append(
                 f"{cid}: lexical overlap passed but the source does NOT fully "
@@ -113,32 +106,28 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--output", required=True, help="agent output with claims JSON")
     ap.add_argument("--context", required=True, help="provided source context JSON")
-    ap.add_argument("--min-support", type=float, default=0.5,
+    ap.add_argument("--min-support", type=S.option(SUPPORT), default=0.5,
                     help="min fraction of a claim's salient terms found in cited sources")
     ap.add_argument("--entailment-cmd",
                     help="external verifier CLI run on structurally-grounded claims (claim+source appended as last arg); "
                          "JSON verdict on stdout; fails soft; advisory (never changes the exit code)")
     args = ap.parse_args()
 
-    out = load(args.output, "output")
-    ctx = load(args.context, "context")
-    claims = out.get("claims")
-    if not isinstance(claims, list) or not claims:
-        die("output has no non-empty 'claims' list")
-    sources = ctx.get("sources")
-    if not isinstance(sources, dict):
-        die("context must have a 'sources' object")
+    claims = S.json_file(args.output, OUTPUT)["claims"]
+    sources = S.json_file(args.context, CONTEXT)["sources"]
 
     violations: list[str] = []
     grounded = 0
     passed: list[tuple[str, str, str]] = []  # (id, claim_text, cited_source_text) for the entailment layer
 
-    for c in claims:
-        if not isinstance(c, dict):
-            violations.append("a claim is not an object")
+    for n, c in enumerate(claims):
+        try:
+            c = CLAIM(c, f"claims[{n}]")
+        except S.Damaged as exc:
+            violations.append(f"{exc} — a claim that cannot be read is ungrounded")
             continue
-        cid = c.get("id") or "<no-id>"
-        cited = c.get("sources") or []
+        cid = c.get("id", "<no-id>")
+        cited = c.get("sources", [])
 
         # 1. cited at all
         if not cited:
@@ -153,7 +142,7 @@ def main() -> int:
 
         # 3. cited sources actually mention the claim's terms
         claim_terms = terms(c.get("text", ""))
-        cited_text = " ".join(sources[s].get("text", "") if isinstance(sources[s], dict) else "" for s in cited)
+        cited_text = " ".join(sources[s].get("text", "") for s in cited)
         src_terms = terms(cited_text)
         if claim_terms:
             overlap = len(claim_terms & src_terms) / len(claim_terms)
@@ -186,9 +175,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

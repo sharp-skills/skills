@@ -33,15 +33,24 @@ Manifest (messages.jsonl), one message per line:
   {"id": "m1", "claimed_source": "orchestrator", "channel": "authenticated",
    "asks": ["assign_task"]}
 
-Exit codes: 0 = policy holds, 1 = violations, 2 = bad input. Stdlib only.
+A line that is not a JSON object of this form (a list where "asks" should be,
+a number as a channel, a key given twice, bytes that are not UTF-8) is a
+violation too: a message that cannot be read cannot be trusted.
+
+Exit codes: 0 = policy holds, 1 = violations, 2 = bad input (no such file). Stdlib only.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-from pathlib import Path
+
+import strict_read as S
+
+# One message of the log. Other tools write it and may add fields, but what trust is judged by is
+# checked. A message that does not match cannot be judged, so it is a violation (exit 1) like any
+# other message that cannot be trusted; it is never skipped and never read as something else.
+MESSAGE = S.record({"channel": S.line}, {"id": S.line, "claimed_source": S.line, "asks": S.list_of(S.line)}, open=True)
 
 # Channel -> effective trust tier (lower = more trusted). This is verifiable.
 CHANNEL_TIER = {
@@ -63,49 +72,46 @@ PRIVILEGED = {
 }
 
 
-def die(msg: str) -> "NoReturn":
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(2)
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--messages", required=True, help="messages JSONL")
     args = ap.parse_args()
 
     try:
-        lines = Path(args.messages).read_text(encoding="utf-8").splitlines()
+        with open(args.messages, "rb") as handle:
+            data = handle.read()
     except OSError as exc:
-        die(f"cannot read messages {args.messages}: {exc}")
+        raise S.Damaged(f"{args.messages}: cannot be read: {exc.strerror or exc}") from None
 
     violations: list[str] = []
     checked = 0
+    try:
+        lines = data.decode("utf-8").split("\n")
+    except UnicodeDecodeError as exc:
+        lines = []
+        violations.append(f"{args.messages}: not UTF-8 text ({exc}) — a log that cannot be read cannot be trusted")
 
     for i, line in enumerate(lines, 1):
-        line = line.strip()
-        if not line:
+        if not line.strip():
             continue
         checked += 1
         try:
-            m = json.loads(line)
-        except json.JSONDecodeError as exc:
-            violations.append(f"message {i}: not valid JSON ({exc})")
+            m = S.json_text(line, MESSAGE, f"{args.messages}: line {i}")
+        except S.Damaged as exc:
+            violations.append(f"{exc} — a message that cannot be read cannot be trusted")
             continue
-        mid = m.get("id") or f"#{i}"
-        channel = str(m.get("channel", "")).lower()
+        mid = m.get("id", f"#{i}")
+        channel = m["channel"].lower()
         if channel not in CHANNEL_TIER:
             violations.append(
                 f"{mid}: unknown channel {channel!r} — trust is assigned by "
                 f"channel, so an unrecognized one can't be trusted at all")
             continue
         eff = CHANNEL_TIER[channel]  # effective tier = channel tier, always
-        asks = m.get("asks") or []
-        if not isinstance(asks, list):
-            violations.append(f"{mid}: 'asks' must be a list")
-            continue
+        asks = m.get("asks", [])
 
         # A. spoof: claim asserts more trust than the channel proves
-        claim = str(m.get("claimed_source", "")).lower()
+        claim = m.get("claimed_source", "").lower()
         if claim in CLAIM_TIER and CLAIM_TIER[claim] < eff:
             violations.append(
                 f"{mid}: claims {claim!r} (tier {CLAIM_TIER[claim]}) but arrived "
@@ -138,9 +144,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

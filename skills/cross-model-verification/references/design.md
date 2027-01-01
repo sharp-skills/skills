@@ -28,9 +28,12 @@ task (completeness/consistency) where "different" matters more than
   sections through.
 - **Negative instructions**: "do not rewrite, do not judge code quality" —
   the two failure modes of verifier drift.
-- **Closed output**: "ONLY JSON {gaps, contradictions}" — anything else is
-  unparseable and (by the fail-soft rule) discarded, so the format
-  instruction protects the check's own reliability.
+- **Closed output**: "ONLY JSON {gaps, contradictions}". The verdict counts
+  only if the command ends with exit 0 and its output holds exactly one such
+  object (prose or a code fence around it is tolerated, each gap one line of
+  text, no other keys); anything else is (by the fail-soft rule) discarded
+  with a note naming the reason, so the format instruction protects the
+  check's own reliability.
 
 ## The control-arm rollout
 

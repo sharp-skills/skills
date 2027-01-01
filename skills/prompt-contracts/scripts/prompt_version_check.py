@@ -35,20 +35,22 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import sys
 from pathlib import Path
 
+import strict_read as S
 
-def die(msg: str) -> "NoReturn":
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(2)
+# The manifest is this skill's own file: closed. What may be missing or empty is left to the checks
+# below (a violation, exit 1); a value of the wrong kind is bad input (exit 2).
+MANIFEST = S.record({"prompts": S.mapping(S.record(optional={
+    "active": S.line, "file": S.path_glob, "rollback_to": S.line,
+    "versions": S.mapping(S.record(optional={"hash": S.line, "changelog": S.document}))}))})
 
 
 def sha256_file(path: Path) -> "str | None":
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
@@ -58,23 +60,16 @@ def main() -> int:
     args = ap.parse_args()
 
     mpath = Path(args.manifest)
-    try:
-        doc = json.loads(mpath.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read manifest {args.manifest}: {exc}")
-    prompts = doc.get("prompts") if isinstance(doc, dict) else None
-    if not isinstance(prompts, dict) or not prompts:
-        die("manifest has no non-empty 'prompts' object")
+    prompts = S.json_file(mpath, MANIFEST)["prompts"]
+    if not prompts:
+        raise S.Damaged(f"{mpath}: prompts: is empty")
     base = mpath.resolve().parent
 
     violations: list[str] = []
 
     for name, p in sorted(prompts.items()):
-        if not isinstance(p, dict):
-            violations.append(f"{name}: entry is not an object")
-            continue
         versions = p.get("versions")
-        if not isinstance(versions, dict) or not versions:
+        if not versions:
             violations.append(f"{name}: no 'versions' history")
             continue
         active = p.get("active")
@@ -86,9 +81,9 @@ def main() -> int:
                 f"history {sorted(versions)}")
         else:
             # 1. pin holds
-            rec = versions[active].get("hash") if isinstance(versions[active], dict) else None
+            rec = versions[active].get("hash")
             fname = p.get("file")
-            if not isinstance(fname, str) or not fname:
+            if fname is None:
                 violations.append(f"{name}: no 'file' to hash")
             else:
                 actual = sha256_file(base / fname)
@@ -102,8 +97,7 @@ def main() -> int:
 
         # 3. changelog on every version
         for ver, meta in sorted(versions.items()):
-            cl = meta.get("changelog") if isinstance(meta, dict) else None
-            if not (isinstance(cl, str) and cl.strip()):
+            if not meta.get("changelog", "").strip():
                 violations.append(f"{name}:{ver}: empty changelog — record what changed and why")
 
         # 4. rollback target exists
@@ -125,9 +119,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

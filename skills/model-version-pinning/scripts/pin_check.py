@@ -26,8 +26,18 @@ for any vendor and runs in CI without credentials or network.
 """
 
 import argparse
-import json
-import sys
+
+import strict_read as S
+
+# The manifest is this skill's own file: closed. A key whose name is misspelt would otherwise read as
+# "not declared", or be skipped. Keys that begin with "_" are notes for people.
+COMPONENT = S.record(
+    {"id": S.line, "model": S.line, "resolved": S.line},
+    {"probe_set": S.path_glob, "upgrade": S.line, "compare": S.line, "pinned_at": S.line,
+     "runtime": S.nullable(S.record(optional={"client": S.line, "version": S.line}, open=True)),
+     "_why": S.document, "_fails_because": S.document})
+# An empty manifest would pass every check while pinning nothing.
+MANIFEST = S.record({"components": S.list_of(COMPONENT, 1)}, {"_note": S.document})
 
 # Substrings that mark an identifier as resolving at call time rather than at
 # pin time. Vendor-neutral: every provider spells "newest" somehow.
@@ -41,8 +51,6 @@ SAFE_UPGRADE = {"shadow", "manual"}
 # flat while behaviour shifts enough that users notice.
 TRAJECTORY_COMPARE = {"trajectory", "trajectory+score"}
 
-REQUIRED = ("id", "model", "resolved")
-
 
 def floating_marker(identifier):
     """Return the floating marker found in an identifier, or None."""
@@ -55,10 +63,7 @@ def floating_marker(identifier):
 
 def check_component(comp, index, strict):
     """Yield human-readable violations for one manifest entry."""
-    where = comp.get("id") or f"component[{index}]"
-
-    model = comp.get("model", "")
-    resolved = comp.get("resolved", "")
+    where, model, resolved = comp["id"], comp["model"], comp["resolved"]
 
     # 1. Pinned — the name you request is the artifact you got.
     marker = floating_marker(model)
@@ -74,8 +79,7 @@ def check_component(comp, index, strict):
         )
 
     # 2. A frozen probe set — without one there is nothing to compare against.
-    probes = comp.get("probe_set")
-    if not probes:
+    if "probe_set" not in comp:
         yield (
             f"{where}: no probe_set — a version change cannot be detected without a "
             f"frozen set of inputs to replay against both versions"
@@ -84,7 +88,7 @@ def check_component(comp, index, strict):
     # 3. Upgrade policy — a release must not reach users unmeasured.
     upgrade = comp.get("upgrade")
     if upgrade not in SAFE_UPGRADE:
-        got = upgrade if upgrade else "not declared"
+        got = upgrade if upgrade is not None else "not declared"
         yield (
             f"{where}: upgrade policy is {got} — must be 'shadow' (run the new version "
             f"beside the old on the probe set) or 'manual'; anything else ships an "
@@ -104,33 +108,11 @@ def check_component(comp, index, strict):
     if strict:
         compare = comp.get("compare")
         if compare not in TRAJECTORY_COMPARE:
-            got = compare if compare else "not declared"
+            got = compare if compare is not None else "not declared"
             yield (
                 f"{where}: compare is {got} — score-only comparison misses behaviour "
                 f"change; declare 'trajectory' and diff what the agent actually did"
             )
-
-
-def load(path):
-    """Read the manifest, or exit 2. Malformed input must never pass quietly."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
-    except FileNotFoundError:
-        sys.stderr.write(f"pin_check: no such manifest: {path}\n")
-        raise SystemExit(2)
-    except json.JSONDecodeError as exc:
-        sys.stderr.write(f"pin_check: {path} is not valid JSON: {exc}\n")
-        raise SystemExit(2)
-
-    components = data.get("components") if isinstance(data, dict) else None
-    if not isinstance(components, list) or not components:
-        sys.stderr.write(
-            f"pin_check: {path} has no non-empty 'components' list — an empty manifest "
-            f"would pass every check while pinning nothing\n"
-        )
-        raise SystemExit(2)
-    return components
 
 
 def main():
@@ -146,29 +128,15 @@ def main():
     parser.add_argument("--quiet", action="store_true", help="print the summary line only")
     args = parser.parse_args()
 
-    components = load(args.manifest)
+    components = S.json_file(args.manifest, MANIFEST)["components"]
 
     violations = []
     seen = set()
 
     for index, comp in enumerate(components):
-        if not isinstance(comp, dict):
-            sys.stderr.write(f"pin_check: components[{index}] is not an object\n")
-            raise SystemExit(2)
-
-        missing = [field for field in REQUIRED if field not in comp]
-        if missing:
-            sys.stderr.write(
-                f"pin_check: components[{index}] missing required field(s): "
-                f"{', '.join(missing)}\n"
-            )
-            raise SystemExit(2)
-
-        ident = comp["id"]
-        if ident in seen:
-            sys.stderr.write(f"pin_check: duplicate component id '{ident}'\n")
-            raise SystemExit(2)
-        seen.add(ident)
+        if comp["id"] in seen:
+            raise S.Damaged(f"{args.manifest}: components[{index}].id: the id {comp['id']!r} is used twice")
+        seen.add(comp["id"])
 
         violations.extend(check_component(comp, index, args.strict))
 
@@ -187,9 +155,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

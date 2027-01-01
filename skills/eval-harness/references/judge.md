@@ -12,14 +12,14 @@ Do not merge these numbers. A structurally valid output can be wrong, and a usef
 There are two ways to invoke the seam:
 
 - **`--judge` with no command** calls the historical stub, which returns `None`. The script reports judge unavailability and continues to return the structural gate result. It never fabricates a content-quality score.
-- **`--judge-cmd "<cli>"`** wires a real, provider-independent judge: the script sends the external CLI a **sanitized digest** (event shape and `meta` labels only — never raw outputs) as the last argument, expects a JSON verdict on stdout, and **fails soft** — a missing binary, a timeout, or non-JSON degrades to `None`, exactly like the stub. This is the same `--verifier-cmd` seam `cross-model-verification` uses, applied to content quality.
+- **`--judge-cmd "<cli>"`** wires a real, provider-independent judge: the script sends the external CLI a **sanitized digest** (event shape and `meta` labels only — never raw outputs) as the last argument, expects a JSON verdict on stdout, and **fails soft** — a missing binary, a timeout, an exit code other than 0, or non-JSON degrades to `None`, exactly like the stub, and the report says which. This is the same `--verifier-cmd` seam `cross-model-verification` uses, applied to content quality.
 
 ```bash
 # provider-independent: any CLI that reads the prompt and prints a JSON verdict
 python3 eval_run.py --latest --judge-cmd "my-judge-cli --json"
 ```
 
-The verdict is **advisory and separate from the structural score** — it is printed under a `judge:` section and **never changes the structural exit code**. `examples/fake_judge.py` is a model-free stand-in used by the self-test to prove the seam wires end-to-end and stays advisory.
+The verdict is **advisory and separate from the structural score** — it is printed under a `judge:` section and **never changes the structural exit code**. It must be the one JSON object in the judge's output (prose or a code fence around it is fine), with a `score` from 0 to 100, a `label` of `pass`, `warn` or `fail` and, if given, `findings` as a list of objects; anything else — an object inside a list, two objects, a missing or non-numeric score, a key other than these three, a judge that ended with a non-zero exit code — is reported as `JUDGE_UNAVAILABLE` with the reason, never shown as a verdict. `examples/fake_judge.py` is a model-free stand-in used by the self-test to prove the seam wires end-to-end and stays advisory.
 
 ## Why the stub returns None
 

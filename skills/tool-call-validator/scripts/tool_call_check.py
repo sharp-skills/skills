@@ -29,6 +29,9 @@ Schema shape (tools.json):
 Calls (calls.jsonl), one proposed call per line, in dispatch order:
   {"tool": "bash", "args": {"command": "rm -rf build"}, "approved": true}
 
+A call line that is not JSON, or whose `tool`, `args` or `approved` is of the wrong kind, is bad input
+(exit 2): the batch cannot be judged, and is not dispatched either way.
+
 Exit codes: 0 = every call is safe to dispatch, 1 = violations, 2 = bad input.
 Stdlib only.
 """
@@ -39,24 +42,18 @@ import argparse
 import json
 import re
 import sys
-from pathlib import Path
+
+import strict_read as S
+
+# The schema is this skill's own file: closed. `_needs_review` is what extract_tools.py adds for a person.
+SCHEMA = S.record(
+    {"tools": S.mapping(S.record(optional={
+        "required": S.list_of(S.line), "destructive": S.flag, "destructive_patterns": S.list_of(S.pattern)}))},
+    {"_needs_review": S.anything})
+# One proposed call. The argument values are the model's and may be anything; the harness may add keys.
+CALL = S.record(optional={"tool": S.line, "args": S.mapping(S.anything, S.document), "approved": S.flag}, open=True)
 
 PLACEHOLDER = re.compile(r"(^<.*>$|\bTODO\b|\bFIXME\b|\bassumed\b|\bxxx\b|your-[\w-]*-here|^\s*$)", re.I)
-
-
-def die(msg: str) -> "NoReturn":
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(2)
-
-
-def load_json(path: str, what: str) -> dict:
-    try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read {what} {path}: {exc}")
-    if not isinstance(doc, dict):
-        die(f"{what} must be a JSON object: {path}")
-    return doc
 
 
 def canon(tool: str, args: dict) -> str:
@@ -70,35 +67,18 @@ def main() -> int:
     ap.add_argument("--calls", required=True, help="proposed calls JSONL (dispatch order)")
     args = ap.parse_args()
 
-    schema = load_json(args.schema, "schema")
-    tools = schema.get("tools")
-    if not isinstance(tools, dict) or not tools:
-        die("schema has no non-empty 'tools' object")
-
-    try:
-        lines = Path(args.calls).read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
-        die(f"cannot read calls {args.calls}: {exc}")
+    tools = S.json_file(args.schema, SCHEMA)["tools"]
+    if not tools:
+        raise S.Damaged(f"{args.schema}: tools: is empty")
+    calls = S.json_lines(args.calls, CALL)
 
     violations: list[str] = []
     seen: set[str] = set()
-    checked = 0
+    checked = len(calls)
 
-    for i, line in enumerate(lines, 1):
-        line = line.strip()
-        if not line:
-            continue
-        checked += 1
-        try:
-            call = json.loads(line)
-        except json.JSONDecodeError as exc:
-            violations.append(f"call {i}: not valid JSON ({exc})")
-            continue
+    for i, call in enumerate(calls, 1):
         tool = call.get("tool")
-        cargs = call.get("args") or {}
-        if not isinstance(cargs, dict):
-            violations.append(f"call {i}: 'args' must be an object")
-            continue
+        cargs = call.get("args", {})
 
         # 1. unknown tool
         spec = tools.get(tool)
@@ -109,7 +89,7 @@ def main() -> int:
             continue
 
         # 2. args: required present, no placeholders
-        for req in spec.get("required") or []:
+        for req in spec.get("required", []):
             if req not in cargs:
                 violations.append(f"call {i} [{tool}]: missing required arg {req!r}")
         for k, v in cargs.items():
@@ -119,23 +99,23 @@ def main() -> int:
                     f"{v!r} — the model never filled it in")
 
         # 3. destructive without approval
-        destructive = bool(spec.get("destructive"))
+        destructive = spec.get("destructive", False)
         hit = None
-        for pat in spec.get("destructive_patterns") or []:
+        for pat in spec.get("destructive_patterns", []):
             for v in cargs.values():
                 if isinstance(v, str) and re.search(pat, v, re.I):
                     destructive, hit = True, pat
                     break
             if hit:
                 break
-        if destructive and call.get("approved") is not True:
+        if destructive and not call.get("approved", False):
             why = f"matches destructive pattern {hit!r}" if hit else "tool is marked destructive"
             violations.append(
                 f"call {i} [{tool}]: {why} but is not approved — set "
                 f"approved:true only after a human/policy consents")
 
         # 4. redundant (exact repeat earlier in the batch)
-        key = canon(tool, cargs)
+        key = canon(str(tool), cargs)
         if key in seen:
             violations.append(
                 f"call {i} [{tool}]: identical call already issued earlier in "
@@ -154,9 +134,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

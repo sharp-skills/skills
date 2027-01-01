@@ -24,7 +24,7 @@ real naming scheme changes.
 
   Five violations by default, six under `--strict`.
 
-- **`selftest.sh`** — 14 assertions: both fixtures at both strictness levels, each failure
+- **`selftest.sh`** — 13 cases in `cases.json`: both fixtures at both strictness levels, each failure
   mode named individually, proof that a clean component is not blamed for its neighbours,
   and three fail-loud cases (missing file, empty component list, malformed JSON).
 

@@ -25,7 +25,7 @@ project vocabulary.
 
   Six violations by default, seven under `--strict`.
 
-- **`selftest.sh`** — 18 assertions: both fixtures at both strictness levels, every failure
+- **`selftest.sh`** — runs the cases listed in `cases.json`: both fixtures at both strictness levels, every failure
   mode named individually, proof that a trailing streak resets on one edit (built inline,
   not from the fixtures), proof that low rungs are not asked for a track record, a
   configurable threshold that bites on an already-clean ledger, and four fail-loud cases

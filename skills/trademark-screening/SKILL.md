@@ -5,10 +5,10 @@ license: Apache-2.0
 compatibility: Any agent. Searching needs web search, web fetch or a browser; without them the skill hands over a few exact queries and reports nothing as checked. Scripts need Python 3.9+.
 metadata:
   author: SharpSkills
-  version: "2.4.4"
+  version: "2.5.0"
   category: legal
   tags: "trademark, trade mark, clearance, brand name, logo search, USPTO, UKIPO, EUIPO, Madrid, filing"
-  sources: "uspto.gov, gov.uk, legislation.gov.uk, euipo.europa.eu, eur-lex.europa.eu, wipo.int; facts checked 2026-12-28"
+  sources: "uspto.gov, gov.uk, legislation.gov.uk, euipo.europa.eu, eur-lex.europa.eu, wipo.int; facts checked 2026-12-28, some re-read 2026-12-31"
 ---
 
 # Trade mark screening and filing pack
@@ -53,7 +53,7 @@ No name or logo given: say in two lines what this needs.
 
 `python3 <this skill's folder>/scripts/variants.py "<name>" --kind software|goods|local|media --what "<what is sold>" --classes N --countries uk --ledger <temp file>` prints this plan and writes the ledger.
 
-1. **First the exact name where such products live, in the person's own market**: run the plan's web searches **exactly as printed** (quoted name alone, capitals kept), then open **every address it lists with the page-fetch or browser tool, never curl or a script** (a sandboxed shell has no network: no refusal). Fill the ledger after each: `found`, `none`, or `not checked` + why. An exact-name page in any result, on any site, in any line of business, is `found`; the same market outweighs any register row. → `references/search.md`
+1. **First the exact name where such products live, in the person's own market**: run the plan's web searches **exactly as printed** (quoted name alone, capitals kept), then open **every address it lists with the page-fetch or browser tool, never curl or a script** (a sandboxed shell has no network: no refusal). Fill the ledger after each: `found` + link, `none`, or `not checked` + a code from its list. An exact-name page in any result, on any site, in any line of business, is `found`; the same market outweighs any register row. → `references/search.md`
 2. **Registers of the countries named**, only those: about ten queries per country. Run them. Any other country: say this skill did not research it; search TMview and the WIPO Global Brand Database; filing rules from that office.
 3. **Variants: run them yourself**, never hand them over. At least one each for **spelling, sound and meaning**: one web search each (quoted, alone), and any register that opens.
 4. **A logo or icon**: search by image too (word searches miss look-alike pictures). → `references/search-image.md`

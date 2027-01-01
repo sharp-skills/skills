@@ -14,7 +14,8 @@ Pipeline:
      balanced {...}/[...] in surrounding prose.
   2. REPAIR  — apply only *safe, deterministic* fixes (strip trailing commas).
      Never guess values; repairing content is the model's job, not this check's.
-  3. PARSE   — json.loads the candidate.
+  3. PARSE   — read the candidate strictly (a key given twice, NaN, infinity
+     and a number too long to read are not usable JSON).
   4. VALIDATE— required fields present, types match, enums and numeric bounds
      hold.
 
@@ -26,6 +27,10 @@ Schema shape (out.schema.json): a JSON-Schema subset —
   {"required": ["action"],
    "properties": {"action": {"type": "string", "enum": ["approve", "reject"]},
                   "confidence": {"type": "number", "minimum": 0, "maximum": 100}}}
+Only these four keywords are applied; `title`, `description` and a top-level `"type": "object"` may
+stand beside them. The schema is checked before the output is read: any other keyword, a type name
+this check does not know, a bound that is not a finite number, or a schema with neither `required`
+nor `properties` is bad input (exit 2), because it would check nothing.
 
 Exit codes: 0 = valid, 1 = unextractable/invalid (re-ask), 2 = bad input.
 Stdlib only.
@@ -34,19 +39,25 @@ Stdlib only.
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
 
+import strict_read as S
+
 TYPES = {
-    "string": str, "object": dict, "array": list, "boolean": bool,
+    "string": str, "object": dict, "array": list, "boolean": bool, "null": type(None),
 }
+TYPE_NAMES = tuple(TYPES) + ("number", "integer")
 
-
-def die(msg: str) -> "NoReturn":
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(2)
+# The schema is the caller's own file: closed, and read whole before the output is looked at. A part
+# this check did not understand would otherwise be skipped, and the output would pass a check that
+# was never made. The model's output is not declared here: finding what is wrong with it is the job.
+BOUND = S.number()
+PROPERTY = S.record(optional={"type": S.choice(*TYPE_NAMES), "enum": S.list_of(S.anything), "minimum": BOUND,
+                              "maximum": BOUND, "description": S.document})
+SCHEMA = S.record(optional={"required": S.list_of(S.line), "properties": S.mapping(PROPERTY), "type": S.choice("object"),
+                            "title": S.document, "description": S.document})
 
 
 def extract(raw: str) -> "str | None":
@@ -85,8 +96,7 @@ def type_ok(value, jtype: str) -> bool:
         if isinstance(value, bool):
             return False
         return isinstance(value, int) if jtype == "integer" else isinstance(value, (int, float))
-    py = TYPES.get(jtype)
-    return isinstance(value, py) if py else True
+    return isinstance(value, TYPES[jtype])
 
 
 def main() -> int:
@@ -95,22 +105,19 @@ def main() -> int:
     ap.add_argument("--output", required=True, help="raw LLM output text")
     args = ap.parse_args()
 
-    try:
-        schema = json.loads(Path(args.schema).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read schema {args.schema}: {exc}")
-    if not isinstance(schema, dict):
-        die("schema must be a JSON object")
+    schema = S.json_file(args.schema, SCHEMA)
+    if not schema.get("required") and not schema.get("properties"):
+        raise S.Damaged(f"{args.schema}: no 'required' and no 'properties', so it checks nothing")
     try:
         data = Path(args.output).read_bytes()
     except OSError as exc:
-        die(f"cannot read output {args.output}: {exc}")
+        raise S.Damaged(f"{args.output}: cannot be read: {exc.strerror or exc}") from None
 
     problems: list[str] = []
 
     # From here on everything that goes wrong is the model's output, not the caller's input: exit 1
-    # (re-ask), never 2. That includes bytes that are not UTF-8, nesting too deep to parse and a number
-    # too long to read — json.loads reports the last two as RecursionError / plain ValueError.
+    # (re-ask), never 2. That includes bytes that are not UTF-8, nesting too deep to parse, a number
+    # too long to read, NaN or infinity, and a key given twice: the reader refuses all of them.
     try:
         raw = data.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -125,20 +132,19 @@ def main() -> int:
         return 1
     try:
         try:
-            doc = json.loads(candidate)
-        except json.JSONDecodeError:
-            doc = json.loads(repair(candidate))
-    except (ValueError, RecursionError) as exc:
-        print(f"✗ extracted text is not valid JSON even after safe repair: {type(exc).__name__}: {str(exc)[:200]}",
-              file=sys.stderr)
+            doc = S.json_text(candidate, S.anything, "the output")
+        except S.Damaged:
+            doc = S.json_text(repair(candidate), S.anything, "the output")
+    except S.Damaged as exc:
+        print(f"✗ extracted text is not usable JSON even after safe repair: {exc}; re-ask.", file=sys.stderr)
         return 1
 
     if not isinstance(doc, dict):
         print("✗ top-level output is not an object", file=sys.stderr)
         return 1
 
-    props = schema.get("properties") or {}
-    for req in schema.get("required") or []:
+    props = schema.get("properties", {})
+    for req in schema.get("required", []):
         if req not in doc:
             problems.append(f"missing required field {req!r}")
     for key, spec in props.items():
@@ -168,9 +174,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

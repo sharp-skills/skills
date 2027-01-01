@@ -29,6 +29,17 @@ Field notes:
   the hook disabled by an annoyed human — the fail-open failure mode.
 - `drift_files` are globs relative to `--root`. Put the sources of truth
   here (registry, protocols) — and `zones.json` itself.
+- The config is read against a fixed shape before any rule is used: only the
+  keys above; a glob, path or tool name is non-empty text on one line without
+  control characters (a NUL in a glob is damage, not a glob that matches
+  nothing); a pattern must compile; a no-touch rule is an object with a `path`
+  and at most a `reason`; a `drift_files` entry is a relative pattern that
+  stays under `--root`. Anything else is named as `file: place: what is wrong`,
+  whichever list it is in and whether or not an earlier rule already matched.
+  A direct command then exits 2 and gives no other answer; `hook` prints a
+  `WARNING`, applies the healthy rules and otherwise allows (it fails open by
+  design). The same goes for the tool call the hook reads: a field of the
+  wrong type is named in the warning and treated as absent.
 
 ## Hook wiring (pre-tool-use)
 

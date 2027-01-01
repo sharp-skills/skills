@@ -35,6 +35,15 @@ import re
 import sys
 from pathlib import Path
 
+import strict_read as S
+
+# The list is the server's and carries much more than is used here (open records). Two forms:
+# a full JSON-RPC envelope {"result": {"tools": [...]}} or the raw result {"tools": [...]}.
+INPUT = S.record(optional={"required": S.list_of(S.line)}, open=True)
+TOOLS = S.record({"tools": S.list_of(S.record({"name": S.line}, {"inputSchema": INPUT, "input_schema": INPUT}, open=True), 1)},
+                 open=True)
+MCP = S.one_of(S.record({"result": TOOLS}, open=True), TOOLS)
+
 # A general executor is destructive by its ARGUMENT, not its name (`bash` running
 # `rm -rf`), so it needs destructive_patterns, not a destructive flag — the exact
 # case the validator's flagship example catches. Kept a separate bucket so the
@@ -47,39 +56,21 @@ SIDE_EFFECT_HINT = re.compile(
     r"send|deploy|push|kill|reset|format", re.I)
 
 
-def die(msg: str) -> "NoReturn":
-    print(f"error: {msg}", file=sys.stderr)
-    sys.exit(2)
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("mcp", help="MCP tools/list JSON (raw result or JSON-RPC envelope)")
     ap.add_argument("--out", help="write the schema here (default: stdout)")
     args = ap.parse_args()
 
-    path = Path(args.mcp)
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read MCP tool list {path}: {exc}")
-    if isinstance(doc, dict) and "result" in doc and isinstance(doc["result"], dict):
-        doc = doc["result"]
-    tools = doc.get("tools") if isinstance(doc, dict) else None
-    if not isinstance(tools, list) or not tools:
-        die("no non-empty 'tools' list found (expected tools/list output)")
+    doc = S.json_file(args.mcp, MCP)
+    tools = doc["result"]["tools"] if "result" in doc else doc["tools"]
 
     schema: dict[str, dict] = {}
     executors: list[str] = []
     side_effecting: list[str] = []
     for t in tools:
-        if not isinstance(t, dict) or not t.get("name"):
-            die("every tool needs a 'name'")
-        name = str(t["name"])
-        inp = t.get("inputSchema") or t.get("input_schema") or {}
-        required = inp.get("required") if isinstance(inp, dict) else None
-        entry: dict = {"required": list(required) if isinstance(required, list) else []}
-        schema[name] = entry
+        name = t["name"]
+        schema[name] = {"required": t.get("inputSchema", t.get("input_schema", {})).get("required", [])}
         if GENERAL_EXECUTOR.match(name):
             executors.append(name)          # dangerous by argument -> destructive_patterns
         elif SIDE_EFFECT_HINT.search(name):
@@ -117,9 +108,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

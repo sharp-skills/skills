@@ -23,6 +23,14 @@ incapable of corrupting the wiring it reads.
   the savings. The classifier's job is to beat keywords on recall, not to
   hold authority.
 
+A force rule that is not applied is the same incident by another road, so the
+whole config is checked before any goal is routed: every rule is a JSON list
+`[name, pattern]` (never an object), the pattern compiles, and every group or
+template a rule, a template or a short route names is defined. Anything else is
+exit 2, and so is a config key that is not known. Force rules are applied last
+and to every route, a short route included: "write a blog post about payments"
+takes the content route and still gets the legal group, listed under `forced`.
+
 Hence the asymmetry: the LLM can only *narrow within a template*, rules can
 only *add*, and the spine can't be touched by either.
 
@@ -46,13 +54,20 @@ in the source system branches off early: goal → analysis → copy → shipped,
 skipping architecture, finance gates, engineering, and QA entirely. A short
 route therefore carries its *own* core (with its own terminal), rather than
 subtracting from the default spine — subtraction is how spines get severed.
+A short route replaces the spine, not the force rules: those still add their
+groups to it.
 
 ## External classifier wiring
 
-`--llm-cmd` takes any CLI; the prompt is appended as the last argument, and
-stdout is scanned for the first JSON object. Requirements on the CLI: cheap,
-fast, and allowed to fail — triage falls back to keyword routing on any
-error, timeout, or malformed output. Do not point this at your most capable
+`--llm-cmd` takes any CLI; the prompt is appended as the last argument. Its
+answer counts only if the command ends with exit 0 in time and its output
+holds exactly one top-level JSON object, `{"template": ..., "extra_groups":
+[...]}`, naming a template and groups the config defines. Prose, a code fence
+or a label such as `[INFO]` around the object is fine; an object inside a
+list, two objects, a cut-off object, an unknown key or an undefined name is
+no answer. Requirements on the CLI: cheap, fast, and allowed to fail — triage
+then falls back to keyword routing, and says why in a `note` in its output
+and on stderr, so a misspelt group is reported instead of dropped. Do not point this at your most capable
 model: the classifier holds no authority, so paying premium rates for it
 buys nothing (the source system uses its cheapest available tier).
 

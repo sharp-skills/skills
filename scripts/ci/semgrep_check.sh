@@ -29,7 +29,8 @@ scan "$T/repo.json" .
 python3 - "$T/canary.json" "$T/repo.json" "$T/files" <<'PY'
 import json, os, sys
 PROGRAMS = (".py", ".sh", ".bash", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".yml", ".yaml")
-NOT_CODE = (".md", ".json", ".jsonl", ".txt", ".csv", ".svg", ".png", ".jpg", ".in", ".source", ".gitignore", ".semgrepignore", "LICENSE")
+NOT_CODE = (".md", ".json", ".jsonl", ".txt", ".csv", ".svg", ".png", ".jpg", ".in", ".source")
+NOT_CODE_NAMES = {".gitignore", ".semgrepignore", "LICENSE"}   # whole file names, not endings
 canary, repo = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:3])
 if not canary["results"]:
     sys.exit(print("The known bad line was not reported: the rules did not load") or 2)
@@ -46,7 +47,8 @@ known = [f for f in open(sys.argv[3], encoding="utf-8", errors="surrogateescape"
 wanted = sorted(f for f in known if program(f))
 scanned = {os.path.normpath(f) for f in repo["paths"]["scanned"]}
 missed = [f for f in wanted if os.path.normpath(f) not in scanned]
-unknown = [f for f in known if not program(f) and not f.endswith(NOT_CODE)]
+unknown = [f for f in known if not program(f) and not f.endswith(NOT_CODE)
+           and os.path.basename(f) not in NOT_CODE_NAMES]
 if unknown:
     print("The rules used here do not cover these kinds of file. Add rules for them, or list the ending as not code:")
     sys.exit(print("\n".join("  " + f for f in unknown)) or 2)

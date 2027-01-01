@@ -24,10 +24,17 @@ Exit codes: 0 ok · 1 policy violation · 2 bad input. Stdlib only.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-from pathlib import Path
 
+import strict_read as S
+
+# The policy is this skill's own settings: closed. A tier of null means "no review in this mode".
+POLICY = S.record(optional={
+    "tiers": S.mapping(S.nullable(S.line)), "max_findings": S.whole(0),
+    "required_finding_fields": S.list_of(S.line), "severities": S.list_of(S.line), "verdicts": S.list_of(S.line)})
+# The review is what this script judges: it must be an object, and everything inside it that breaks
+# the policy is a violation (exit 1), not bad input.
+REVIEW = S.record(open=True)
 DEFAULT_POLICY = {
     "tiers": {"FAST": None, "STANDARD": "cheap", "DEEP": "premium"},
     "max_findings": 3,
@@ -37,26 +44,15 @@ DEFAULT_POLICY = {
 }
 
 
-def die(msg: str) -> "NoReturn":
-    print(f"error: {msg}", file=sys.stderr)
-    sys.exit(2)
-
-
 def load_policy(path: str | None) -> dict:
-    policy = dict(DEFAULT_POLICY)
-    if path:
-        try:
-            policy.update(json.loads(Path(path).read_text(encoding="utf-8")))
-        except (OSError, json.JSONDecodeError) as exc:
-            die(f"cannot read policy {path}: {exc}")
-    return policy
+    return dict(DEFAULT_POLICY, **(S.json_file(path, POLICY) if path else {}))
 
 
 def cmd_route(args) -> int:
     policy = load_policy(args.policy)
-    tiers = policy.get("tiers") or {}
+    tiers = policy["tiers"]
     if args.mode not in tiers:
-        die(f"unknown mode {args.mode!r}; policy modes: {sorted(tiers)}")
+        raise S.Damaged(f"unknown mode {args.mode!r}; policy modes: {sorted(tiers)}")
     tier = tiers[args.mode]
     if tier is None:
         print("skip  (a fast track with mandatory review is not a fast track)")
@@ -67,17 +63,12 @@ def cmd_route(args) -> int:
 
 def cmd_validate(args) -> int:
     policy = load_policy(args.policy)
-    try:
-        review = json.loads(Path(args.review).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read review {args.review}: {exc}")
-    if not isinstance(review, dict):
-        die("review output must be a JSON object")
+    review = S.json_file(args.review, REVIEW)
 
     violations: list[str] = []
 
     verdict = review.get("verdict")
-    if verdict not in set(policy.get("verdicts") or []):
+    if verdict not in policy["verdicts"]:
         violations.append(
             f"verdict {verdict!r} — must be one of {policy['verdicts']}; "
             f"scores invite negotiation, pass/fail invites fixes")
@@ -86,7 +77,7 @@ def cmd_validate(args) -> int:
     if not isinstance(findings, list):
         violations.append("findings must be a list (structured or it didn't happen)")
         findings = []
-    cap = int(policy.get("max_findings", 3))
+    cap = policy["max_findings"]
     if len(findings) > cap:
         violations.append(
             f"{len(findings)} findings > cap {cap} — an uncapped reviewer "
@@ -94,8 +85,8 @@ def cmd_validate(args) -> int:
     if verdict == "FAIL" and not findings:
         violations.append("FAIL with zero findings — a fail must name its reasons")
 
-    required = policy.get("required_finding_fields") or []
-    severities = set(policy.get("severities") or [])
+    required = policy["required_finding_fields"]
+    severities = policy["severities"]
     for i, f in enumerate(findings, 1):
         if not isinstance(f, dict):
             violations.append(f"finding {i}: not an object")
@@ -136,9 +127,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

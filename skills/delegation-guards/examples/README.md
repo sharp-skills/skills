@@ -9,7 +9,7 @@ Fixtures that prove the budget check offline. Run `sh selftest.sh` (stdlib only)
 | `tree.bad.json` | Four breaches: node `w` spawns 5 children (fan-out), path to `d4` is depth 4, `cyc1↔cyc2` form a cycle, and 13 nodes exceed the total cap. |
 | `tree.admit.json` | A valid 9-node tree used for the pre-spawn gate: `p` already holds 4 children (fan-out at cap), `deep3` sits at depth 3 (at cap). |
 | `policy.tighttotal.json` | Loose depth/fan-out, `max_total` 9 — isolates the total-budget DENY in admission. |
-| `selftest.sh` | Audit: within budget → 0; depth/fan-out/cycle/total/dangling → 1; missing tree → 2. Admission: ALLOW → 0; DENY on depth/fan-out/total/unknown parent → 1; malformed candidate → 2. |
+| `selftest.sh` | Audit: within budget → 0; depth/fan-out/cycle/total/dangling → 1; missing tree → 2. Admission: ALLOW → 0; DENY on depth/fan-out/total/unknown parent → 1; malformed candidate → 2. A budget that is not a whole number, a misspelt budget, a node without a text `id` → 2. The calls are listed in `cases.json`. |
 
 Try it:
 

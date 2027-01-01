@@ -1,0 +1,8 @@
+# Scripts that scripts/ci/damage_cases.py does not hold to its usual rules. One line each:
+#   kind  path  -- reason
+#
+#   no-case   the script has no case in examples/cases.json, so it is not run with damaged input
+#   decodes   the script may decode JSON or CSV itself instead of through strict_read.py
+#
+# A line whose script no longer exists or no longer needs it fails the check.
+no-case skills/trademark-screening/scripts/places.py -- a module, never run by itself: variants.py imports it, and its cases read the ledger and report that places.py checks

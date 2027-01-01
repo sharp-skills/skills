@@ -124,7 +124,7 @@ misses are counted. Measure the saving per completed task, not per token — see
 | `references/migration-design.md` | **READ** | Manifest fields, building a probe set from production traffic, what a trajectory diff looks for, staging a migration. |
 | `examples/models.good.json` | **READ** | A manifest that can survive a release. |
 | `examples/models.bad.json` | **READ** | Five plausible manifests that cannot, each carrying `_fails_because`. |
-| `examples/selftest.sh` | **RUN** | 14 assertions over both fixtures. |
+| `examples/selftest.sh` | **RUN** | 13 cases over both fixtures (listed in `examples/cases.json`). |
 
 ```sh
 python3 scripts/pin_check.py --manifest models.json           # 0 pinned / 1 violations / 2 unreadable
@@ -153,7 +153,7 @@ network — it belongs in CI beside the other structural gates.
 
 ## Verification checklist
 
-- [ ] `sh examples/selftest.sh` passes (14 assertions).
+- [ ] `sh examples/selftest.sh` passes (13 cases).
 - [ ] Every component declares `model`, `resolved`, `probe_set`, `upgrade`, `runtime`.
 - [ ] No component is on `upgrade: auto`.
 - [ ] Probe sets are frozen, and drawn from recent production inputs.

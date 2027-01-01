@@ -9,8 +9,11 @@ Layer 1 (always, $0, stdlib): against a spec —
 Layer 2 (optional, fails SOFT): --verifier-cmd runs an external model CLI
 (prompt appended as the last argument) that returns a JSON verdict
   {"gaps": ["..."], "contradictions": ["..."]}
-against the --upstream source. A dead/absent/malformed verifier NEVER fails
-the check — it degrades to the deterministic floor with a note (control arm).
+against the --upstream source. The verdict counts only if the command ends with
+exit 0 and its output holds exactly one JSON object of that form (prose or a
+code fence around it is fine). A dead/absent/malformed verifier NEVER fails the
+check — it degrades to the deterministic floor with a note that says why
+(control arm).
 
 Spec (handoff-spec.json):
   {"required_fields": ["objective", "files_to_modify", "no_touch_zones",
@@ -24,25 +27,17 @@ from __future__ import annotations
 
 import argparse
 import json
-import shlex
-import subprocess
 import sys
-from pathlib import Path
 
+import ask_helper
+import strict_read as S
 
-def die(msg: str) -> "NoReturn":
-    print(f"error: {msg}", file=sys.stderr)
-    sys.exit(2)
-
-
-def load(path: str, what: str) -> dict:
-    try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read {what} {path}: {exc}")
-    if not isinstance(doc, dict):
-        die(f"{what} must be a JSON object: {path}")
-    return doc
+# What this script reads. The spec is this skill's own: closed. The hand-off and the upstream source are
+# what is inspected: any object; a missing or empty field is a finding, not bad input.
+SPEC = S.record(optional={"required_fields": S.list_of(S.line), "conflict_pairs": S.list_of(S.pair(S.line, S.line))})
+HANDOFF = S.record(open=True)
+UPSTREAM = S.record(open=True)
+VERDICT = S.record({"gaps": S.list_of(S.line), "contradictions": S.list_of(S.line)})
 
 
 def is_empty(v) -> bool:
@@ -59,13 +54,13 @@ def as_items(v) -> set[str]:
 
 def deterministic_floor(handoff: dict, spec: dict) -> list[str]:
     findings: list[str] = []
-    for f in spec.get("required_fields") or []:
+    for f in spec.get("required_fields", []):
         if f not in handoff:
             findings.append(f"GAP: required field {f!r} is missing")
         elif is_empty(handoff[f]):
             findings.append(f"GAP: required field {f!r} is empty — an empty "
                             f"no-touch/criteria list is a decision, state it upstream")
-    for a, b in spec.get("conflict_pairs") or []:
+    for a, b in spec.get("conflict_pairs", []):
         overlap = as_items(handoff.get(a)) & as_items(handoff.get(b))
         for item in sorted(overlap):
             findings.append(f"CONTRADICTION: {item!r} appears in both {a!r} "
@@ -76,7 +71,7 @@ def deterministic_floor(handoff: dict, spec: dict) -> list[str]:
 def cross_model_layer(handoff: dict, upstream: dict | None, cmd: str,
                       spec: dict) -> tuple[list[str], list[str]]:
     """Returns (findings, notes). Fails SOFT: any problem -> ([], [note])."""
-    fields = ", ".join(spec.get("required_fields") or [])
+    fields = ", ".join(spec.get("required_fields", []))
     prompt = (
         "You are an independent auditor (NOT the author). Decide ONLY whether "
         "this hand-off is COMPLETE and INTERNALLY CONSISTENT against the "
@@ -88,21 +83,12 @@ def cross_model_layer(handoff: dict, upstream: dict | None, cmd: str,
         f"HAND-OFF:\n{json.dumps(handoff, ensure_ascii=False)[:6000]}\n\n"
         f"UPSTREAM:\n{json.dumps(upstream or {}, ensure_ascii=False)[:6000]}"
     )
-    try:
-        r = subprocess.run(shlex.split(cmd) + [prompt],
-                           capture_output=True, text=True, timeout=120)
-        a, b = r.stdout.find("{"), r.stdout.rfind("}")
-        verdict = json.loads(r.stdout[a:b + 1]) if a != -1 and b != -1 else None
-        if not isinstance(verdict, dict):
-            raise ValueError("no JSON object in verifier output")
-        gaps, contradictions = verdict.get("gaps"), verdict.get("contradictions")
-        if not isinstance(gaps, list) or not isinstance(contradictions, list):
-            raise ValueError("verdict is not {gaps: [...], contradictions: [...]}")
-    except Exception as exc:
-        return [], [f"verifier unavailable ({type(exc).__name__}) — degraded "
+    verdict, why = ask_helper.ask(cmd, prompt, VERDICT)
+    if verdict is None:
+        return [], [f"verifier unavailable ({why}) — degraded "
                     f"to deterministic floor (control arm); pipeline unaffected"]
-    findings = ([f"GAP (cross-model): {g}" for g in gaps] +
-                [f"CONTRADICTION (cross-model): {c}" for c in contradictions])
+    findings = ([f"GAP (cross-model): {g}" for g in verdict["gaps"]] +
+                [f"CONTRADICTION (cross-model): {c}" for c in verdict["contradictions"]])
     return findings, [f"verifier ran: {len(findings)} finding(s)"]
 
 
@@ -114,9 +100,9 @@ def main() -> int:
     ap.add_argument("--verifier-cmd", help="external verifier CLI; prompt appended as last arg; fails soft")
     args = ap.parse_args()
 
-    handoff = load(args.handoff, "handoff")
-    spec = load(args.spec, "spec")
-    upstream = load(args.upstream, "upstream") if args.upstream else None
+    handoff = S.json_file(args.handoff, HANDOFF)
+    spec = S.json_file(args.spec, SPEC)
+    upstream = S.json_file(args.upstream, UPSTREAM) if args.upstream else None
 
     findings = deterministic_floor(handoff, spec)
     notes: list[str] = []
@@ -137,9 +123,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

@@ -16,10 +16,17 @@ import argparse
 import sys
 
 sys.dont_write_bytecode = True
+import strict_read as S     # noqa: E402
+
+# The numbers this script takes on the command line; it reads no file.
+MAX_EXTENSIONS = 5      # https://www.uspto.gov/trademarks/apply/intent-use-itu-applications
+CLASSES = S.whole(1, 45)
+UK_SERIES = S.whole(0, 6)
+US_EXTENSIONS = S.whole(0, MAX_EXTENSIONS)
+US_EXTRA_1000 = S.whole(0, 1000)
 
 CHECKED = "2026-12-28"
 EU_CHECKED = "2026-12-27; NOT re-read on 2026-12-28, the page refused automated access: open it yourself"
-MAX_EXTENSIONS = 5      # https://www.uspto.gov/trademarks/apply/intent-use-itu-applications
 UK_URL = "https://www.gov.uk/how-to-register-a-trade-mark/start-your-application"
 UK_FEES_URL = "https://www.gov.uk/government/publications/trade-mark-forms-and-fees/trade-mark-forms-and-fees"
 US_URL = "https://www.uspto.gov/trademarks/trademark-fee-information"
@@ -96,34 +103,25 @@ def show(title, cur, lines, url, note="", read=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--classes", type=int, required=True, help="number of classes, 1-45")
+    ap.add_argument("--classes", type=S.option(CLASSES), required=True, help="number of classes, 1-45")
     ap.add_argument("--uk-right-start", action="store_true")
-    ap.add_argument("--uk-series", type=int, default=0, help="number of marks in a UK series (max 6)")
+    ap.add_argument("--uk-series", type=S.option(UK_SERIES), default=0, help="number of marks in a UK series (max 6)")
     ap.add_argument("--uk-paper", action="store_true")
     ap.add_argument("--us-intent-to-use", action="store_true")
-    ap.add_argument("--us-extensions", type=int, default=0, help="statement-of-use extension requests (0-5)")
+    ap.add_argument("--us-extensions", type=S.option(US_EXTENSIONS), default=0,
+                    help="statement-of-use extension requests (0-5)")
     ap.add_argument("--us-freeform", action="store_true",
                     help="any goods typed as free text: USD 200 on every class of the application")
     ap.add_argument("--us-insufficient", action="store_true",
                     help="required information missing: USD 100 on every class of the application")
-    ap.add_argument("--us-extra-1000", type=int, default=0,
-                    help="extra groups of 1,000 characters, summed over the classes (needs --us-freeform)")
+    ap.add_argument("--us-extra-1000", type=S.option(US_EXTRA_1000), default=0,
+                    help="extra groups of 1,000 characters (0-1000), summed over the classes (needs --us-freeform)")
     ap.add_argument("--eu-paper", action="store_true")
     a = ap.parse_args()
     n = a.classes
-    if not 1 <= n <= 45:
-        ap.error("--classes must be 1-45")
-    if not 0 <= a.uk_series <= 6:
-        ap.error("a UK series holds at most 6 marks")
-    if a.us_extra_1000 < 0 or a.us_extensions < 0:
-        ap.error("--us-extra-1000 and --us-extensions cannot be negative")
     if a.us_extra_1000 and not a.us_freeform:
         ap.error("--us-extra-1000 needs --us-freeform: the character fee exists only where free text was typed, "
                  "and comes on top of the free-form fee")
-    if a.us_extra_1000 > 1000:
-        ap.error("--us-extra-1000 is a count of 1,000-character blocks (0-1000)")
-    if a.us_extensions > MAX_EXTENSIONS:
-        ap.error("the USPTO allows at most %d extension requests for a statement of use" % MAX_EXTENSIONS)
     if a.us_extensions and not a.us_intent_to_use:
         ap.error("--us-extensions only applies with --us-intent-to-use")
     if a.uk_right_start and a.uk_paper:
@@ -159,4 +157,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    S.run(main)

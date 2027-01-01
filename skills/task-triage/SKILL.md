@@ -23,8 +23,8 @@ The danger is equally real in the other direction: an over-eager triage that dro
 
 1. **Mandatory spine.** Each route keeps a core chain whose links publish each other's triggers all the way to a terminal event. Cutting a spine agent doesn't degrade the pipeline — it stalls it (validated empirically: every stall in testing was a missing spine agent).
 2. **Templates over free choice.** The classifier picks from named crew templates (task class → optional groups), not from 2^N agent subsets. Bounded choices = bounded failure modes.
-3. **Force rules trump the LLM.** Keyword guards add compliance-critical groups regardless of the classification: payments/PII vocabulary forces the legal group in even if the model said "simple feature". Under-scoping compliance is the one mistake this design refuses to allow the LLM.
-4. **Fail soft to rules.** If the classifier call fails or returns junk, keyword routing takes over. Triage must never become a pipeline dependency.
+3. **Force rules trump the LLM.** Keyword guards add compliance-critical groups last, on every route (short routes included), regardless of the classification: payments/PII vocabulary forces the legal group in even if the model said "simple feature". Under-scoping compliance is the one mistake this design refuses to allow the LLM.
+4. **Fail soft to rules.** If the classifier call fails, exits non-zero or returns anything but one JSON object naming a defined template, keyword routing takes over and the output carries a `note` saying why. Triage must never become a pipeline dependency.
 5. **Unknown → full crew.** The default template is everyone. Scoping is an optimization; safety is the default.
 6. **Scope, not surgery.** The output is a *filter the dispatcher applies* (`scope=None` = legacy full-graph behavior). The registry and routing graph are untouched — triage is removable in one line.
 
@@ -44,7 +44,7 @@ python3 .../triage.py "write a blog post about our Q3 launch" --config triage-co
 python3 .../triage.py "add a billing endpoint" --config triage-config.json --check-registry registry.json
 ```
 
-Output is JSON: the scope (agent ids), the chosen template, which groups were forced in by rules, and the classification source (`llm` or `rules`).
+Output is JSON: the scope (agent ids), the chosen template, which groups were forced in by rules, the classification source (`llm` or `rules`) and, when a classifier's answer was not used, a `note` with the reason.
 
 ## Common pitfalls
 

@@ -29,13 +29,20 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import strict_read as S
+
 EMA_ALPHA = 0.3
 BOOTSTRAP_CONFIDENCE = 70.0   # a new agent starts at a typical floor, not at 0
 
-
-def die(msg: str) -> "NoReturn":
-    print(f"error: {msg}", file=sys.stderr)
-    sys.exit(2)
+# What this script reads: its own store, and three numbers on the command line.
+LEARNING = S.record({"ts": S.line, "category": S.line, "insight": S.document, "outcome": S.document},
+                    {"retired": S.flag})
+STORE = S.record({"agents": S.mapping(S.record({"session_count": S.whole(0), "ema_confidence": S.number(0, 100),
+                                                "learnings": S.list_of(LEARNING)}))},
+                 {"version": S.whole(1), "last_updated": S.nullable(S.line), "_fails_because": S.document})
+CONFIDENCE = S.number(0, 100)
+ALPHA = S.number(0, 1)
+MAX_AGE_DAYS = S.number(0)
 
 
 def now_iso() -> str:
@@ -45,13 +52,7 @@ def now_iso() -> str:
 def load(path: Path) -> dict:
     if not path.exists():
         return {"version": 1, "last_updated": None, "agents": {}}
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read {path}: {exc}")
-    if not isinstance(doc, dict) or "agents" not in doc:
-        die(f"{path} is not a learnings file (no 'agents')")
-    return doc
+    return S.json_file(path, STORE)
 
 
 def save(path: Path, doc: dict) -> None:
@@ -64,8 +65,9 @@ def ema(old: float, observation: float, alpha: float) -> float:
 
 
 def cmd_record(args) -> int:
-    if not (0 <= args.confidence <= 100):
-        die("confidence must be 0..100")
+    if bool(args.category or args.insight) and not (args.category and args.insight and args.outcome):
+        raise S.Damaged("a learning needs --category, --insight AND --outcome "
+                        "(unstructured entries can't be counted, so they can't graduate)")
     path = Path(args.file)
     doc = load(path)
     agent = doc["agents"].setdefault(args.agent, {
@@ -74,12 +76,9 @@ def cmd_record(args) -> int:
         "learnings": [],
     })
     agent["session_count"] += 1
-    old = float(agent.get("ema_confidence", BOOTSTRAP_CONFIDENCE))
+    old = agent["ema_confidence"]
     agent["ema_confidence"] = ema(old, args.confidence, args.alpha)
-    if args.category or args.insight:
-        if not (args.category and args.insight and args.outcome):
-            die("a learning needs --category, --insight AND --outcome "
-                "(unstructured entries can't be counted, so they can't graduate)")
+    if args.category:
         agent["learnings"].append({
             "ts": now_iso(), "category": args.category,
             "insight": args.insight, "outcome": args.outcome, "retired": False,
@@ -96,18 +95,18 @@ def cmd_show(args) -> int:
     agents = doc["agents"]
     names = [args.agent] if args.agent else sorted(agents)
     if args.agent and args.agent not in agents:
-        die(f"no such agent: {args.agent}")
+        raise S.Damaged(f"no such agent: {args.agent}")
     print(f"last_updated: {doc.get('last_updated')}")
     for name in names:
         a = agents[name]
-        active = [l for l in a.get("learnings", []) if not l.get("retired")]
+        active = [l for l in a["learnings"] if not l.get("retired")]
         cats: dict[str, int] = {}
         for l in active:
             cats[l["category"]] = cats.get(l["category"], 0) + 1
         top = ", ".join(f"{c}×{n}" for c, n in
                         sorted(cats.items(), key=lambda kv: -kv[1])[:3]) or "—"
-        print(f"  {name:<20} ema={a.get('ema_confidence', 0):5.1f} "
-              f"sessions={a.get('session_count', 0):<4} "
+        print(f"  {name:<20} ema={a['ema_confidence']:5.1f} "
+              f"sessions={a['session_count']:<4} "
               f"active_learnings={len(active):<3} top: {top}")
         if args.agent:
             for l in active:
@@ -125,8 +124,8 @@ def cmd_staleness(args) -> int:
         return 1
     try:
         age = datetime.now(timezone.utc) - datetime.fromisoformat(last.replace("Z", "+00:00"))
-    except ValueError:
-        die(f"unparseable last_updated: {last}")
+    except (ValueError, TypeError):
+        raise S.Damaged(f"{path}: last_updated: is not a date and time: {last}") from None
     days = age.total_seconds() / 86400
     if days > args.max_age_days:
         print(f"STALE: last write {days:.1f} days ago (max {args.max_age_days}) — "
@@ -144,8 +143,8 @@ def main() -> int:
     r = sub.add_parser("record", help="record a run's confidence (+ optional learning)")
     r.add_argument("--file", required=True)
     r.add_argument("--agent", required=True)
-    r.add_argument("--confidence", type=float, required=True, help="0..100 for this run")
-    r.add_argument("--alpha", type=float, default=EMA_ALPHA)
+    r.add_argument("--confidence", type=S.option(CONFIDENCE), required=True, help="0..100 for this run")
+    r.add_argument("--alpha", type=S.option(ALPHA), default=EMA_ALPHA)
     r.add_argument("--category")
     r.add_argument("--insight")
     r.add_argument("--outcome")
@@ -158,7 +157,7 @@ def main() -> int:
 
     c = sub.add_parser("check-staleness", help="exit 1 if the loop stopped writing")
     c.add_argument("--file", required=True)
-    c.add_argument("--max-age-days", type=float, default=14)
+    c.add_argument("--max-age-days", type=S.option(MAX_AGE_DAYS), default=14)
     c.set_defaults(fn=cmd_staleness)
 
     args = ap.parse_args()
@@ -166,9 +165,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError) as exc:
-        # Damaged input must not look like a verdict: Python would exit 1 here, which means "violation".
-        print(f"ERROR: bad input: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
-        sys.exit(2)
+    S.run(main)

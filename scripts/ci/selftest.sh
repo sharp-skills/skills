@@ -1,13 +1,13 @@
 #!/bin/sh
 # Self-test of the two code-safety checks: each is shown a small made-up repository with one planted
 # fault and must go red for the stated reason. A check that cannot go red proves nothing when green.
-#   sh scripts/ci/selftest.sh fuzz      # fuzz_skills.py (standard library only)
+#   sh scripts/ci/selftest.sh damage     # damage_cases.py (standard library only)
 #   sh scripts/ci/selftest.sh semgrep   # semgrep_check.sh (needs Semgrep: SEMGREP=/path/to/semgrep)
 #   sh scripts/ci/selftest.sh           # both
 # Everything is written under one temporary folder that is removed at the end.
 HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
 MODE=${1:-all}
-case $MODE in fuzz|semgrep|all) ;; *) echo "usage: sh scripts/ci/selftest.sh [fuzz|semgrep|all]"; exit 2 ;; esac
+case $MODE in damage|semgrep|all) ;; *) echo "usage: sh scripts/ci/selftest.sh [damage|semgrep|all]"; exit 2 ;; esac
 T=$(mktemp -d) || exit 2
 trap 'rm -rf "$T"' EXIT
 fail=0
@@ -24,134 +24,217 @@ want() { # want <exit code> <text the output must contain> <label> <command...>
   fi
 }
 
-# ---------------------------------------------------------------------------------------------- fuzz
-skill() { # skill <repository> <name>: a skill whose script reads JSON from a file or from stdin, properly
-  mkdir -p "$1/skills/$2/scripts" "$1/skills/$2/examples"
-  cat >"$1/skills/$2/scripts/reader.py" <<'PY'
-import json, sys
+# -------------------------------------------------------------------------------------------- damage
+skill() { # skill <repository>: a made-up repository with one sound skill, "demo"
+  mkdir -p "$1/skills/demo/scripts" "$1/skills/demo/examples" "$1/scripts/shared" "$1/scripts/ci"
+  cp "$HERE"/../shared/* "$1/scripts/shared/"
+  cp "$HERE/../shared/strict_read.py" "$1/skills/demo/scripts/"
+  cp "$HERE/../shared/run_cases.py" "$HERE/../shared/selftest.sh" "$1/skills/demo/examples/"
+  cat >"$1/skills/demo/scripts/reader.py" <<'PY'
+import sys
+
+import strict_read as S
+
+DOC = S.record({"bad": S.flag}, {"limit": S.whole(0, 10), "note": S.line})
 
 
 def main():
-    data = sys.stdin.read() if sys.argv[1] == "-" else open(sys.argv[1], encoding="utf-8").read()
-    try:
-        doc = json.loads(data)
-    except ValueError as exc:
-        print("cannot read input:", str(exc)[:100], file=sys.stderr)
-        return 2
-    if not isinstance(doc, dict):
-        return 2
-    return 1 if doc.get("bad") else 0
+    doc = S.json_file(sys.argv[1], DOC)
+    return 1 if doc["bad"] or doc.get("limit", 0) > 5 else 0
 
 
-try:
-    sys.exit(main())
-except (ValueError, RecursionError, OSError):
-    sys.exit(2)
+if __name__ == "__main__":
+    S.run(main)
 PY
-  printf '{"bad": false}\n' >"$1/skills/$2/examples/good.json"
-  cat >"$1/skills/$2/examples/selftest.sh" <<'SH'
-cd "$(dirname "$0")" || exit 2
-python3 ../scripts/reader.py good.json || exit 1
-printf '{"bad": false}' | python3 ../scripts/reader.py - || exit 1
-F=$(mktemp) || exit 2
-printf '{"bad": true}' >"$F"
-python3 ../scripts/reader.py "$F"; code=$?
-rm -f "$F"
-[ "$code" -eq 1 ]
-SH
+  printf '{"bad": false, "limit": 3, "note": "fine"}\n' >"$1/skills/demo/examples/good.json"
+  cat >"$1/skills/demo/examples/cases.json" <<'JSON'
+{"cases": [
+ {"name": "a good document", "script": "reader.py", "args": ["good.json"], "exit": 0,
+  "files": {"good.json": {"form": "json", "shape": "DOC"}}},
+ {"name": "a bad document", "script": "reader.py", "args": ["bad.json"], "exit": 1,
+  "files": {"bad.json": {"form": "json", "shape": "DOC", "text": "{\"bad\": true}"}}}
+]}
+JSON
 }
-
-script() { # script <repository> <skill> <file name> <python source reading sys.argv[1]>
-  printf '%s\n' "$4" >"$1/skills/$2/scripts/$3"
-}
-
-fuzz() { # fuzz <repository> [options]
-  repo=$1; shift
-  python3 "$HERE/fuzz_skills.py" --root "$repo" --rounds 30 "$@"
+damage() { python3 "$HERE/damage_cases.py" --root "$1"; }
+edit() { # edit <file> <old text> <new text>: the old text must be there
+  python3 - "$@" <<'PY'
+import sys
+path, old, new = sys.argv[1:]
+text = open(path, encoding="utf-8").read()
+assert old in text, old
+open(path, "w", encoding="utf-8").write(text.replace(old, new))
+PY
 }
 
 if [ "$MODE" != semgrep ]; then
-  R=$T/covered; skill "$R" demo
-  want 0 "1 of 1 scripts covered, 0 exceptions, 3 calls" "file, stdin and temporary-file calls are all replayed" fuzz "$R"
+  R=$T/sound; skill "$R"
+  want 0 "1 skills, 2 cases, .* 0 distinct failures, 0 gaps" "a sound skill" damage "$R"
+  want 0 "SELFTEST OK" "its self-test runs the same cases" sh "$R/skills/demo/examples/selftest.sh"
 
-  # --- coverage: green only when every program was actually tested ---
-  R=$T/second; skill "$R" demo
-  script "$R" demo extra.py 'import json, sys; json.load(open(sys.argv[1]))'
-  want 2 "NOT COVERED  skills/demo/scripts/extra.py: the self-test never runs it" "a second script the self-test never runs" fuzz "$R"
-  printf 'not-fuzzed skills/demo/scripts/extra.py -- made up for this test\n' >"$T/line"
-  mkdir -p "$R/scripts/ci"; cp "$T/line" "$R/scripts/ci/fuzz-exceptions.txt"
-  want 0 "EXCEPTION  not-fuzzed skills/demo/scripts/extra.py" "the same script, listed as an exception with a reason" fuzz "$R"
-  printf 'not-fuzzed skills/demo/scripts/extra.py\n' >"$R/scripts/ci/fuzz-exceptions.txt"
-  want 2 "kind one of" "an exception without a reason" fuzz "$R"
-  printf 'not-fuzzed skills/demo/scripts/reader.py -- made up for this test\n' >>"$T/line"
-  cp "$T/line" "$R/scripts/ci/fuzz-exceptions.txt"
-  want 2 "STALE EXCEPTION  skills/demo/scripts/reader.py" "an exception for a script that is tested" fuzz "$R"
-  printf 'not-fuzzed skills/demo/scripts/gone.py -- made up for this test\n' >"$R/scripts/ci/fuzz-exceptions.txt"
-  want 2 "skills/demo/scripts/gone.py does not exist" "an exception for a script that does not exist" fuzz "$R"
+  R=$T/nocase; skill "$R"; cp "$R/skills/demo/scripts/reader.py" "$R/skills/demo/scripts/other.py"
+  want 2 "NOT TESTED  skills/demo/scripts/other.py: no case" "a script that no case runs" damage "$R"
+  printf 'no-case skills/demo/scripts/other.py -- made up for this test\n' >"$R/scripts/ci/damage-exceptions.txt"
+  want 0 "EXCEPTION  no-case skills/demo/scripts/other.py" "the same script, listed with a reason" damage "$R"
+  rm "$R/skills/demo/scripts/other.py"
+  want 2 "does not exist; delete the line" "an exception for a script that is gone" damage "$R"
 
-  R=$T/noselftest; skill "$R" demo; rm "$R/skills/demo/examples/selftest.sh"
-  want 2 "the skill has no examples/selftest.sh" "a skill with a script and no self-test" fuzz "$R"
+  R=$T/onlyrefusals; skill "$R"; edit "$R/skills/demo/examples/cases.json" '"exit": 0,' '"exit": 0, "damage": false,'
+  edit "$R/skills/demo/examples/cases.json" '"exit": 1,' '"exit": 1, "damage": false,'
+  want 2 "NOT TESTED  skills/demo/scripts/reader.py: every case of it" "a script whose cases all opt out of damage" damage "$R"
 
-  R=$T/shell; skill "$R" demo; printf '#!/bin/sh\ncat "$1"\n' >"$R/skills/demo/scripts/tool.sh"
-  want 2 "skills/demo/scripts/tool.sh: only Python scripts can be tested" "a program that is not Python" fuzz "$R"
+  R=$T/fixture; skill "$R"; printf '{"bad": false}\n' >"$R/skills/demo/examples/unused.json"
+  want 2 "NOT TESTED  skills/demo/examples/unused.json: no case declares this fixture" "a fixture that no case declares" damage "$R"
 
-  R=$T/redselftest; skill "$R" demo; echo 'exit 1' >>"$R/skills/demo/examples/selftest.sh"
-  want 2 "its self-test failed (exit 1)" "a self-test that fails" fuzz "$R"
+  R=$T/undeclared; skill "$R"; printf '{}\n' >"$R/skills/demo/examples/extra.md"
+  edit "$R/skills/demo/scripts/reader.py" '    return 1 if' '    open("extra.md").read()
+    return 1 if'
+  want 2 "it reads extra.md, which the case does not declare" "a file the script reads and the case does not declare" damage "$R"
 
-  R=$T/noinput; skill "$R" demo
-  script "$R" demo hello.py 'print("hello")'
-  echo 'python3 ../scripts/hello.py' >>"$R/skills/demo/examples/selftest.sh"
-  want 2 "hello.py: it reads no file and no standard input" "a script that is run without any input" fuzz "$R"
+  R=$T/unread; skill "$R"
+  edit "$R/skills/demo/examples/cases.json" '"files": {"good.json"' '"files": {"more.json": {"form": "json", "shape": "DOC", "text": "{\"bad\": false}"}, "good.json"'
+  want 2 "it declares more.json, but the script does not read it" "a declared file the script does not read" damage "$R"
 
-  R=$T/drift; skill "$R" demo
-  script "$R" demo flag.py 'import os, sys; open(sys.argv[1]).read(); sys.exit(0 if os.path.exists(os.environ["FLAG"]) else 3)'
-  printf 'FLAG=$(mktemp) || exit 2\nexport FLAG\npython3 ../scripts/flag.py good.json; code=$?\nrm -f "$FLAG"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
-  want 2 "REPLAY DIFFERS  skills/demo/scripts/flag.py" "a call that cannot be repeated faithfully" fuzz "$R"
+  R=$T/outside; skill "$R"
+  edit "$R/skills/demo/examples/cases.json" '"args": ["good.json"]' '"args": ["../../shared.json"]'
+  edit "$R/skills/demo/examples/cases.json" '"files": {"good.json": {' '"files": {"../../shared.json": {"text": "{\"bad\": false}", '
+  rm "$R/skills/demo/examples/good.json"
+  want 0 "0 distinct failures, 0 gaps" "a declared file outside the skill folder is staged and damaged" damage "$R"
+  edit "$R/skills/demo/scripts/reader.py" 'doc = S.json_file(sys.argv[1], DOC)' 'doc = S.json_file(sys.argv[1], S.anything)'
+  want 1 "shared.json" "... and a fault in how it is read is found" damage "$R"
 
-  # --- exact replay: damage reaches standard input and temporary files outside the skill ---
-  R=$T/stdin; skill "$R" demo
-  script "$R" demo crash.py 'import json, sys; json.load(sys.stdin)'
-  echo 'printf "{}" | python3 ../scripts/crash.py' >>"$R/skills/demo/examples/selftest.sh"
-  want 1 "demo/crash.py: .* in stdin" "a script that crashes only on damaged standard input" fuzz "$R"
+  R=$T/env; skill "$R"
+  edit "$R/skills/demo/examples/cases.json" '"args": ["good.json"]' '"args": ["good.json"], "env": {"CONF": "conf/c.json"}'
+  edit "$R/skills/demo/examples/cases.json" '"files": {"good.json": {' '"files": {"conf/c.json": {"form": "json", "shape": "DOC", "text": "{\"bad\": false}"}, "good.json": {'
+  edit "$R/skills/demo/scripts/reader.py" 'import sys' 'import json, os, sys'
+  edit "$R/skills/demo/scripts/reader.py" '    return 1 if' '    open(os.environ["CONF"]).read() if "CONF" in os.environ else None
+    return 1 if'
+  want 1 "exit 0 where a refusal (exit 2) is declared .*conf/c.json" "a file named by a variable, read without the reader" damage "$R"
 
-  R=$T/unread; skill "$R" demo
-  script "$R" demo deaf.py 'print("ok")'
-  echo 'printf hello | python3 ../scripts/deaf.py' >>"$R/skills/demo/examples/selftest.sh"
-  want 2 "demo/scripts/deaf.py: it reads no file and no standard input" "standard input that the script never reads" fuzz "$R"
+  R=$T/stdin; skill "$R"
+  edit "$R/skills/demo/examples/cases.json" '"args": ["good.json"], "exit": 0,' '"args": ["good.json"], "exit": 0, "stdin": {"form": "json", "shape": "DOC", "text": "{\"bad\": false}"},'
+  edit "$R/skills/demo/scripts/reader.py" 'import sys' 'import json, sys'
+  edit "$R/skills/demo/scripts/reader.py" '    return 1 if' '    text = sys.stdin.read()
+    sys.stdin.seek(0) if sys.stdin.seekable() else None
+    return 1 if'
+  want 1 "exit 0 where a refusal (exit 2) is declared .*in stdin" "standard input that is read loosely and then rewound" damage "$R"
 
-  R=$T/environment; skill "$R" demo
-  script "$R" demo mode.py 'import json, os, sys; f = open(sys.argv[1], "rb").read(); os.environ.get("MODE") and json.loads(f)'
-  printf 'python3 ../scripts/mode.py good.json || exit 1\nMODE=1 python3 ../scripts/mode.py good.json\n' >>"$R/skills/demo/examples/selftest.sh"
-  want 1 "demo/mode.py: .*Error" "a crash only in a call that differs by an environment variable" fuzz "$R"
+  R=$T/stdinseek; skill "$R"
+  edit "$R/skills/demo/examples/cases.json" '"args": ["good.json"], "exit": 0,' '"args": ["good.json"], "exit": 0, "stdin": {"form": "json", "shape": "DOC", "text": "{\"bad\": false}"},'
+  edit "$R/skills/demo/scripts/reader.py" '    return 1 if' '    sys.stdin.seek(0) if sys.stdin.seekable() else None
+    text = sys.stdin.read()
+    return 1 if'
+  want 1 "exit 0 where a refusal (exit 2) is declared .*in stdin" "standard input that is repositioned and then read loosely" damage "$R"
 
-  R=$T/outside; skill "$R" demo
-  script "$R" demo crash.py 'import json, sys; json.load(open(sys.argv[1], "rb"))'
-  printf 'D=$(pwd); G=$(mktemp -d) || exit 2\n(cd "$G" && python3 "$D/../scripts/crash.py" "$D/good.json"); code=$?\nrm -rf "$G"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
-  want 1 "demo/crash.py: .* in examples/good.json" "a call made from a folder outside the skill is repeated too" fuzz "$R"
+  R=$T/envscripts; skill "$R"
+  edit "$R/skills/demo/examples/cases.json" '"args": ["good.json"]' '"args": ["good.json"], "env": {"CONF": "../scripts/conf.json"}'
+  edit "$R/skills/demo/examples/cases.json" '"files": {"good.json": {' '"files": {"../scripts/conf.json": {"form": "json", "shape": "DOC", "text": "{\"bad\": false}"}, "good.json": {'
+  edit "$R/skills/demo/scripts/reader.py" 'import sys' 'import os, sys'
+  edit "$R/skills/demo/scripts/reader.py" '    return 1 if' '    open(os.environ["CONF"]).read() if "CONF" in os.environ else None
+    return 1 if'
+  want 1 "exit 0 where a refusal (exit 2) is declared .*scripts/conf.json" "a file made inside scripts/ and named by a variable is damaged too" damage "$R"
 
-  R=$T/tempfile; skill "$R" demo
-  script "$R" demo crash.py 'import json, sys; json.load(open(sys.argv[1], "rb"))'
-  printf 'G=$(mktemp) || exit 2\nprintf "{}" >"$G"\npython3 ../scripts/crash.py "$G"; code=$?\nrm -f "$G"\n[ "$code" -eq 0 ]\n' >>"$R/skills/demo/examples/selftest.sh"
-  want 1 "demo/crash.py: .* in temporary file" "a script that crashes only on a damaged temporary file" fuzz "$R"
+  R=$T/comment; skill "$R"; printf '# /usr/bin/python3 -I reader.py other.json\n' >>"$R/skills/demo/scripts/reader.py"
+  want 0 "0 distinct failures, 0 gaps" "a comment that looks like a command changes nothing" damage "$R"
 
-  # --- silent pass: judged by parsing the damaged input, not by words in the output ---
-  R=$T/silent; skill "$R" demo
-  script "$R" demo swallow.py 'import json, sys
-try:
-    json.load(open(sys.argv[1], "rb"))
-except Exception:
-    print("warning: malformed input skipped, cannot read, corrupt")'
-  echo 'python3 ../scripts/swallow.py good.json' >>"$R/skills/demo/examples/selftest.sh"
-  want 1 "demo/swallow.py: exit 0 on input that cannot be parsed" "exit 0 on unreadable input, with a warning in the output" fuzz "$R"
-  mkdir -p "$R/scripts/ci"
-  printf 'accepts-unreadable skills/demo/scripts/swallow.py -- made up for this test\n' >"$R/scripts/ci/fuzz-exceptions.txt"
-  want 0 "EXCEPTION  accepts-unreadable" "the same script, listed as accepts-unreadable" fuzz "$R"
-  printf 'accepts-unreadable skills/demo/scripts/swallow.py input=examples/other.json -- made up for this test\n' >"$R/scripts/ci/fuzz-exceptions.txt"
-  want 1 "demo/swallow.py: exit 0 on input that cannot be parsed" "the same exception narrowed to another input" fuzz "$R"
+  R=$T/loose; skill "$R"
+  edit "$R/skills/demo/scripts/reader.py" 'doc = S.json_file(sys.argv[1], DOC)' 'doc = S.json_file(sys.argv[1], S.record({"bad": S.anything}, open=True))'
+  want 1 "exit [01] where a refusal (exit 2) is declared" "a script that reads with a looser shape than it declares" damage "$R"
 
-  R=$T/failopen; skill "$R" demo; mkdir -p "$R/scripts/ci"
-  printf 'fail-open skills/demo/scripts/reader.py -- made up for this test\n' >"$R/scripts/ci/fuzz-exceptions.txt"
-  want 1 "listed as fail-open (must exit 0)" "a fail-open script that refuses unreadable input" fuzz "$R"
+  R=$T/crash; skill "$R"
+  edit "$R/skills/demo/scripts/reader.py" 'doc = S.json_file(sys.argv[1], DOC)' 'doc = S.json_file(sys.argv[1], S.anything); doc["bad"]'
+  want 1 "the script crashed" "a script that crashes on a damaged input" damage "$R"
+
+  R=$T/hang; skill "$R"
+  edit "$R/skills/demo/examples/cases.json" '"exit": 0,' '"exit": 0, "seconds": 2,'
+  edit "$R/skills/demo/scripts/reader.py" 'doc = S.json_file(sys.argv[1], DOC)' 'doc = S.json_file(sys.argv[1], S.anything)
+    while doc != {"bad": False, "limit": 3, "note": "fine"}:
+        pass'
+  want 1 "no answer in time" "a script that hangs on a damaged input" damage "$R"
+
+  R=$T/decodes; skill "$R"
+  edit "$R/skills/demo/scripts/reader.py" 'import sys' 'import json, sys'
+  edit "$R/skills/demo/scripts/reader.py" '    return 1 if' '    json.loads("{}")
+    return 1 if'
+  want 2 "DECODES INPUT ITSELF  skills/demo/scripts/reader.py line" "a script that decodes JSON itself" damage "$R"
+  printf 'decodes skills/demo/scripts/reader.py -- made up for this test\n' >"$R/scripts/ci/damage-exceptions.txt"
+  want 0 "EXCEPTION  decodes skills/demo/scripts/reader.py" "the same script, listed with a reason" damage "$R"
+  skill "$R"
+  want 2 "STALE EXCEPTION  decodes skills/demo/scripts/reader.py" "an exception the script no longer needs" damage "$R"
+
+  R=$T/copy; skill "$R"; printf '\n# changed here\n' >>"$R/skills/demo/scripts/strict_read.py"
+  want 2 "NOT THE SHARED FILE  skills/demo/scripts/strict_read.py" "a copy of the reader that differs from the shared one" damage "$R"
+  R=$T/ownselftest; skill "$R"; printf 'python3 ../scripts/reader.py other.json\n' >>"$R/skills/demo/examples/selftest.sh"
+  want 2 "NOT THE SHARED FILE  skills/demo/examples/selftest.sh" "a self-test with a call of its own" damage "$R"
+
+  R=$T/wrongresult; skill "$R"; edit "$R/skills/demo/examples/cases.json" '"exit": 1,' '"exit": 0,'
+  want 2 "NOT AS DECLARED  skills/demo, case 'a bad document': the case does not give its expected result" "a case whose expected result is wrong" damage "$R"
+  want 1 "FAIL  a bad document" "... and the skill's self-test fails on it too" sh "$R/skills/demo/examples/selftest.sh"
+
+  R=$T/noshape; skill "$R"; edit "$R/skills/demo/examples/cases.json" '"shape": "DOC"}}},' '"shape": "NOPE"}}},'
+  want 2 "the script has no shape named NOPE" "a case that names a shape the script does not have" damage "$R"
+
+  R=$T/badcases; skill "$R"; edit "$R/skills/demo/examples/cases.json" '"exit": 1,' '"exit": 1, "exits": 1,'
+  want 2 "NOT TESTED  skills/demo: cases.json: cases\[1\].exits: is not a known key" "a misspelt key in cases.json" damage "$R"
+
+  R=$T/pattern; skill "$R"; mkdir "$R/skills/demo/examples/data"; mv "$R/skills/demo/examples/good.json" "$R/skills/demo/examples/data/"
+  edit "$R/skills/demo/examples/cases.json" '"args": ["good.json"]' '"args": ["data/good.json"]'
+  edit "$R/skills/demo/examples/cases.json" '"files": {"good.json"' '"files": {"data/*.json"'
+  want 0 "0 distinct failures, 0 gaps" "a fixture declared by a pattern" damage "$R"
+  edit "$R/skills/demo/scripts/reader.py" 'doc = S.json_file(sys.argv[1], DOC)' 'doc = S.json_file(sys.argv[1], S.record({"bad": S.anything}, open=True))'
+  want 1 "where a refusal (exit 2) is declared .*data/good.json" "... is damaged where it lies" damage "$R"
+
+  R=$T/shown; skill "$R"
+  printf 'Run `python3 scripts/reader.py examples/good.json` and read the result.\n' >"$R/skills/demo/SKILL.md"
+  edit "$R/skills/demo/examples/cases.json" ']}' '], "shown": {"in": ["SKILL.md"]}}'
+  want 0 "PASS  shown in SKILL.md: scripts/reader.py examples/good.json" "a command shown in the skill's text is run by its self-test" sh "$R/skills/demo/examples/selftest.sh"
+  want 0 "0 distinct failures, 0 gaps" "... and the damage check takes the same cases file" damage "$R"
+  edit "$R/skills/demo/SKILL.md" 'examples/good.json' 'examples/gone.json'
+  want 1 "FAIL  shown in SKILL.md" "... and one that no longer runs is found" sh "$R/skills/demo/examples/selftest.sh"
+  edit "$R/skills/demo/SKILL.md" 'scripts/reader.py examples/gone.json' 'scripts/reader.py'
+  want 1 "show no script command" "... and so is a text that shows no command at all" sh "$R/skills/demo/examples/selftest.sh"
+
+  R=$T/links; skill "$R"
+  edit "$R/skills/demo/examples/cases.json" '"args": ["bad.json"], "exit": 1,' '"args": ["link.json"], "exit": 1,'
+  edit "$R/skills/demo/examples/cases.json" '"files": {"bad.json": {' '"files": {"link.json": {"link_to": "bad.json"}, "bad.json": {'
+  want 0 "SELFTEST OK" "a case may lay a link to a file" sh "$R/skills/demo/examples/selftest.sh"
+  edit "$R/skills/demo/examples/cases.json" '"link_to": "bad.json"' '"link_to": "../../../../../outside.json"'
+  want 1 "would lie outside the temporary folder" "... but not one that leads out of the temporary folder" sh "$R/skills/demo/examples/selftest.sh"
+  edit "$R/skills/demo/examples/cases.json" '"link.json": {"link_to": "../../../../../outside.json"}' '"link.json": {"pipe": true}'
+  edit "$R/skills/demo/examples/cases.json" '"args": ["link.json"], "exit": 1,' '"args": ["link.json"], "exit": 1, "seconds": 2,'
+  want 1 "no answer in time" "a pipe laid by a case is a pipe: a script that opens it gets no answer" sh "$R/skills/demo/examples/selftest.sh"
+
+  R=$T/twins; skill "$R"
+  edit "$R/skills/demo/examples/cases.json" '"args": ["good.json"]' '"args": ["good.json", "twin.json"]'
+  edit "$R/skills/demo/examples/cases.json" '"files": {"good.json": {' '"files": {"twin.json": {"form": "json", "shape": "DOC", "text": "{\"bad\": false, \"limit\": 3, \"note\": \"fine\"}\n"}, "good.json": {'
+  edit "$R/skills/demo/scripts/reader.py" '    return 1 if' '    S.json_file(sys.argv[2], DOC) if len(sys.argv) > 2 else None
+    return 1 if'
+  want 0 "0 distinct failures, 0 gaps" "two declared inputs with the same content, both read strictly" damage "$R"
+  edit "$R/skills/demo/scripts/reader.py" 'S.json_file(sys.argv[2], DOC) if' 'S.json_file(sys.argv[2], S.record(open=True)) if'
+  want 1 "where a refusal (exit 2) is declared .* in twin.json" "... and the one that is read loosely is found, though its twin is read strictly" damage "$R"
+
+  R=$T/cells; skill "$R"
+  edit "$R/skills/demo/examples/cases.json" '"args": ["good.json"]' '"args": ["good.json", "log.csv"]'
+  edit "$R/skills/demo/examples/cases.json" '"files": {"good.json": {' '"files": {"log.csv": {"form": "csv", "shape": "LOG", "text": "date,query,count\n2026-12-28,amber,1\n"}, "good.json": {'
+  edit "$R/skills/demo/scripts/reader.py" 'DOC = ' 'LOG = S.table(("date", "query", "count"), S.record({"date": S.line, "query": S.line, "count": S.choice("0", "1")}))
+DOC = '
+  edit "$R/skills/demo/scripts/reader.py" '    return 1 if' '    S.csv_file(sys.argv[2], LOG) if len(sys.argv) > 2 else None
+    return 1 if'
+  want 0 "0 distinct failures, 0 gaps" "a CSV input whose rows are read by the declared table" damage "$R"
+  edit "$R/skills/demo/scripts/reader.py" 'S.csv_file(sys.argv[2], LOG) if' 'S.csv_file(sys.argv[2], LOG.columns) if'
+  want 1 "where a refusal (exit 2) is declared .*row 1, cell" "... and a script that no longer checks a cell is found" damage "$R"
+
+  R=$T/refused; skill "$R"
+  edit "$R/skills/demo/examples/cases.json" '"shape": "DOC"' '"shape": "DOC", "refused": {"exit": 0, "out": "WARNING: "}'
+  want 1 "exit 2 where a refusal (exit 0) is declared" "a declared fail-open refusal that the script does not give" damage "$R"
+  edit "$R/skills/demo/scripts/reader.py" 'doc = S.json_file(sys.argv[1], DOC)' 'try:
+        doc = S.json_file(sys.argv[1], DOC)
+    except S.Damaged as exc:
+        print("WARNING: %s" % exc, file=sys.stderr)
+        return 0'
+  want 0 "0 distinct failures, 0 gaps" "the same refusal, given with its warning" damage "$R"
+  edit "$R/skills/demo/scripts/reader.py" 'print("WARNING: %s" % exc, file=sys.stderr)' 'pass'
+  want 1 "but the output lacks 'WARNING: '" "... and required to say so" damage "$R"
 fi
 
 # ------------------------------------------------------------------------------------------- semgrep
@@ -167,7 +250,7 @@ repo() { # repo <folder>: a git repository with one clean program of every kind
   git -C "$1" init -q && git -C "$1" add -A
 }
 
-if [ "$MODE" != fuzz ]; then
+if [ "$MODE" != damage ]; then
   SEMGREP=${SEMGREP:-semgrep}; export SEMGREP
   if ! "$SEMGREP" --version >/dev/null 2>&1; then
     echo "FAIL  Semgrep is not available (set SEMGREP=/path/to/semgrep); the semgrep half was NOT tested"; fail=1
@@ -184,6 +267,9 @@ if [ "$MODE" != fuzz ]; then
     R=$T/sg-nogit; mkdir "$R"; printf 'print(1)\n' >"$R/a.py"
     RB=$T/sg-ruby; repo "$RB"; echo 'puts 1' >"$RB/check.rb"; git -C "$RB" add -A
     want 2 "  check.rb" "a language the rules do not cover" sh "$HERE/semgrep_check.sh" "$RB"
+
+    RL=$T/sg-license; repo "$RL"; echo 'terms' >"$RL/LICENSE"; echo 'puts 1' >"$RL/run.LICENSE"; git -C "$RL" add -A
+    want 2 "  run.LICENSE" "a file whose name only ends in LICENSE" sh "$HERE/semgrep_check.sh" "$RL"
 
     want 2 "Not a git checkout" "a folder that is not a git checkout" env GIT_CEILING_DIRECTORIES="$T" sh "$HERE/semgrep_check.sh" "$R"
 
