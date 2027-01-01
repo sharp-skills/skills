@@ -5,7 +5,8 @@ A prompt is production behavior. Change it silently and you've shipped a
 behavior change with no version, no changelog, and no way back — and when a
 run regresses, nothing tells you the prompt moved. This check treats prompts
 like any other release artifact: each is pinned by a content hash, every
-version carries a changelog, and there's a valid rollback target.
+version carries a changelog, and a rollback target, if named, is a recorded
+version.
 
 Checks per prompt:
 
@@ -15,8 +16,13 @@ Checks per prompt:
   2. ACTIVE     — the active version actually exists in the version history.
   3. CHANGELOG  — every version records a non-empty changelog line, so the
      history says *what changed and why*, not just *that* it changed.
-  4. ROLLBACK   — the declared rollback_to target is a known prior version, so a
-     bad deploy can be reverted to something that exists.
+  4. ROLLBACK   — rollback_to, if given, names a version in the history.
+
+Not checked: the manifest holds hashes and one file per prompt, not the old
+texts. Moving `active` back to an older version passes only once that version's
+text is back in the file (from git, say); this check cannot tell whether that
+text can still be found, nor whether a recorded hash was quietly replaced, nor
+whether rollback_to differs from the active version.
 
 Manifest (prompts.json):
   {"prompts": {
@@ -27,8 +33,8 @@ Manifest (prompts.json):
                                      "changelog": "tighten constraints"}}}}}
 
 Hashes are sha256 of the prompt file's bytes, hex. Paths resolve relative to the
-manifest's directory. Exit codes: 0 = versioning holds, 1 = violations, 2 = bad
-input. Stdlib only.
+manifest's directory. Exit codes: 0 = no violation in the four checks above,
+1 = violations, 2 = bad input. Stdlib only.
 """
 
 from __future__ import annotations
@@ -55,7 +61,7 @@ def sha256_file(path: Path) -> "str | None":
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--manifest", required=True, help="prompt version manifest JSON")
     args = ap.parse_args()
 
@@ -113,8 +119,9 @@ def main() -> int:
         for v in violations:
             print(f"  ✗ {v}", file=sys.stderr)
         return 1
-    print("✅ Prompt versioning holds: pins match, active resolves, every version "
-          "has a changelog, rollback targets exist.")
+    print("✅ No violation found: each prompt file's hash equals the hash recorded for its active version, "
+          "every version has a changelog, each rollback_to given names a recorded version. "
+          "Not checked: that an older version's text can still be found.")
     return 0
 
 

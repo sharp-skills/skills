@@ -13,9 +13,10 @@ What it maps:
   * tool name                       -> allowlist key
   * inputSchema.required            -> required args
 It deliberately does NOT guess `destructive`. Destructiveness is a policy
-decision (a `bash` tool is only destructive on `rm -rf`, not by name), so the
-extractor emits a `_needs_review` list of side-effecting-sounding tools for a
-human to annotate — it never marks one destructive on its own. Guessing here is
+decision (a `bash` tool is destructive by what it is told to run, not by name),
+so the extractor emits a `_needs_review` list of side-effecting-sounding tools
+for a human to annotate — it never marks one destructive on its own. The list
+comes from name hints only: a tool that is not on it may still be destructive. Guessing here is
 the exact failure the validator exists to prevent.
 
   python3 extract_tools.py mcp-tools.json                 # -> tools.json on stdout
@@ -45,8 +46,8 @@ TOOLS = S.record({"tools": S.list_of(S.record({"name": S.line}, {"inputSchema": 
 MCP = S.one_of(S.record({"result": TOOLS}, open=True), TOOLS)
 
 # A general executor is destructive by its ARGUMENT, not its name (`bash` running
-# `rm -rf`), so it needs destructive_patterns, not a destructive flag — the exact
-# case the validator's flagship example catches. Kept a separate bucket so the
+# `rm`), so it needs destructive_patterns — or the destructive flag, where one
+# command the patterns miss would be costly. Kept a separate bucket so the
 # hint for the most dangerous tool class is specific, not silent.
 GENERAL_EXECUTOR = re.compile(r"^(bash|sh|shell|zsh|cmd|powershell|pwsh|exec|eval|run_?command|system)$", re.I)
 
@@ -81,8 +82,10 @@ def main() -> int:
     if executors:
         review["general_executors"] = {
             "note": ("these run arbitrary commands — destructive by ARGUMENT, not "
-                     "name (e.g. bash running 'rm -rf'). Add 'destructive_patterns' "
-                     "to each; the validator matches them on the argument value."),
+                     "name (e.g. bash running 'rm'). Add 'destructive_patterns' to each; "
+                     "the validator tries them on every text in the arguments. Patterns "
+                     "catch the forms listed and nothing else: where one miss is costly, "
+                     "mark the tool 'destructive': true instead, or sandbox it."),
             "tools": sorted(executors),
         }
     if side_effecting:

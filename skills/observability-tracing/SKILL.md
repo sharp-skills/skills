@@ -1,8 +1,10 @@
 ---
 name: observability-tracing
 description: >-
-  Instrument a multi-agent pipeline with structured per-trace JSONL logs and render them as a human-readable timeline, token summary, and error report — without ever breaking the pipeline. Use this skill when you need to see what a multi-step or multi-agent run actually did, debug why a pipeline stalled or produced wrong output, audit token spend across agents and tools, or produce a durable audit trail that survives fan-out across runtimes. Trigger on any of: add observability, tracing, pipeline logging, debug agents, audit trail, trace viewer, why did the agent do X.
+  Instrument a multi-agent pipeline with structured per-trace JSONL logs and render them as a human-readable timeline, token total, and error list — without ever breaking the pipeline. Use this skill when you need to see what a multi-step or multi-agent run actually did, debug why a pipeline stalled or produced wrong output, audit a run's total token spend (with the numbers of each event in the timeline), or produce a durable audit trail that survives fan-out across runtimes. Trigger on any of: add observability, tracing, pipeline logging, debug agents, audit trail, trace viewer, why did the agent do X.
 license: Apache-2.0
+metadata:
+  version: "1.1.0"
 ---
 
 # Observability & Tracing for Multi-Agent Systems
@@ -28,10 +30,10 @@ Add `.context/traces/` to `.gitignore`. Rotate or archive files older than your 
 ## Viewing a trace
 
 ```bash
-python scripts/trace_view.py <trace_id>          # timeline + summary
-python scripts/trace_view.py --latest            # most recently modified trace
-python scripts/trace_view.py --list              # enumerate available traces
-python scripts/trace_view.py --help              # all options
+python3 scripts/trace_view.py <trace_id>          # timeline + summary (events, agents, token total, errors)
+python3 scripts/trace_view.py --latest            # most recently modified trace
+python3 scripts/trace_view.py --list              # enumerate available traces
+python3 scripts/trace_view.py --help              # all options
 ```
 
 `scripts/trace_view.py` is **self-contained stdlib Python** — run it directly. `references/usage.md` explains output columns and integration patterns (read, don't run).
@@ -58,7 +60,8 @@ trace_log(tid, kind="trace_start", span="root", step=0,
           agent=ORCHESTRATOR_NAME, status="started",
           input_tokens=0, output_tokens=0, parent=None)
 
-# Call 2 — after each agent step (repeat for every turn)
+# Call 2 — after each agent step (repeat for every turn).
+# Log a step's tokens once: the viewer adds up the token fields of every event.
 trace_log(tid, kind="step_complete", span=span_id, step=step_n,
           agent=agent_name, tool=tool_used_or_none, status="ok",
           input_tokens=in_t, output_tokens=out_t, parent=parent_span)
@@ -77,6 +80,7 @@ trace_log(tid, kind="trace_end", span="root", step=final_step_n,
 | Logging API keys, tokens, or env vars | Direct secret exposure |
 | Raising exceptions inside `trace_log` | Breaks the pipeline; observability must fail open |
 | Appending all runs to one file | Destroys per-trace isolation; `--latest` becomes meaningless |
+| Logging a step's tokens on both its start and its end event | The total counts them twice |
 | Logging response payloads > a few KB | Trace files bloat; slow to render and archive |
 
 ## Reference files
@@ -87,7 +91,7 @@ trace_log(tid, kind="trace_end", span="root", step=final_step_n,
 ## Script
 
 - `scripts/trace_view.py` — **RUN** — self-contained timeline viewer; run `--help` before reading source
-- `examples/selftest.sh` — **RUN** — renders the shipped demo trace and checks `--list` discovery
+- `examples/selftest.sh` — **RUN** — renders the shipped demo trace, checks `--list` discovery, unreadable lines and the error count
 
 ## Related skills in this bundle
 

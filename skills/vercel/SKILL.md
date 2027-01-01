@@ -11,7 +11,7 @@ license: Apache-2.0
 compatibility: node >= 22
 metadata:
   author: SharpSkills
-  version: 1.0.0
+  version: 1.0.1
   category: Development
   tags: vercel, deployment, cli, environment-variables, ci-cd
   sources: https://vercel.com/docs/cli.md https://vercel.com/docs/cli/deploy.md https://vercel.com/docs/cli/env.md
@@ -45,8 +45,10 @@ For a machine-wide CLI on macOS or Linux, the recommended install is `curl -fsSL
 
 `vercel` with no subcommand is `vercel deploy`. A non-zero exit code means failure, with details on stderr.
 
+The helper below is named `vercel-cli.ts` on purpose. Do not call it `vercel.ts` (or `vercel.js`, `.mjs`, `.cjs`, `.mts`) in the project root: those names are Vercel's own [configuration file](https://vercel.com/docs/project-configuration/vercel-ts), and Vercel says to use only one configuration file. A helper with such a name next to a `vercel.json` is taken for a second one: in our check with CLI 69.12.0, `vercel build` stopped with `CONFLICTING_CONFIG_FILES`.
+
 ```typescript
-// vercel.ts
+// vercel-cli.ts
 import { spawn } from "node:child_process";
 
 // Reads VERCEL_TOKEN from the inherited environment.
@@ -68,7 +70,7 @@ export function vercel(args: string[], input = ""): Promise<string> {
 ```
 
 ```typescript
-import { vercel } from "./vercel.js";
+import { vercel } from "./vercel-cli.js";
 
 // stdout is the URL in a plain shell, but a JSON document when the CLI detects an
 // agent or runs non-interactively. The URL is then in `deployment.url`; with --json, in `url`.
@@ -129,7 +131,7 @@ Check a deployment for errors with `vercel logs --deployment <deployment-id> --q
 A checkout with a detached HEAD or no Git metadata can lose its branch association, and with it branch-specific Preview variables and domains. Pass the branch name explicitly, not a pull request merge ref:
 
 ```typescript
-import { vercel } from "./vercel.js";
+import { vercel } from "./vercel-cli.js";
 
 const branch = process.argv[2];
 if (!branch) throw new Error("Pass the branch name as the first argument");
@@ -148,7 +150,7 @@ For GitLab use `gitlabDeployment=1` and `gitlabCommitRef`. For Bitbucket use `bi
 Build locally or in your own CI, then upload only `.vercel/output`:
 
 ```typescript
-import { vercel } from "./vercel.js";
+import { vercel } from "./vercel-cli.js";
 
 // Saves settings and variables under .vercel/, where `vercel build` reads them
 await vercel(["pull", "--yes", "--environment=preview"]);
@@ -169,7 +171,7 @@ console.log(await vercel(["deploy", "--prebuilt", "--archive=tgz"]));
 Each variable is **Config** (readable by authorized members) or **Secret** (write-only after saving).
 
 ```typescript
-import { vercel } from "./vercel.js";
+import { vercel } from "./vercel-cli.js";
 
 const apiKey = process.env.API_KEY;
 if (!apiKey) throw new Error("API_KEY is required");
@@ -229,7 +231,7 @@ vercel logs requests --environment production --query 'httpStatus >= 500' --sinc
 - **`--since` beyond the plan's log retention is an error, not a shorter result**: the command exits with code 2 and returns no records. On Hobby even `--since 1h` fails for runtime logs, while `50m` works. Save the logs before they expire, and do not let a failed log export stop a rollback.
 - **`--json` ends with a summary line**, even when nothing matched. Counting lines gives one too many; read `recordsReturned`. The fields of a record are under `.data`, not at the top level. `--non-interactive` implies `--json`.
 - If `pagination.hasMore` in the summary is true, continue with `vercel logs --next <cursor>`. Do not repeat the filters: they are kept in the cursor, and passing them is a usage error.
-- `--level`, `--status-code`, `--search`, `--source`, `--branch` and `-j` were removed; use `--query`. `--follow` no longer streams.
+- Old options: `--search`, `--source`, `--branch`, `--expand` and `-j` fail with a usage error. `--level`, `--status-code` and `--request-id` still run from v65.12.0 on, converted to their replacement with a warning; `--level` together with `--status-code` fails. Write `--query` (and `--json`) instead. `--follow` no longer streams.
 - Build errors are not here: use `vercel inspect <url> --logs`.
 
 ## Rollback and Promotion
@@ -259,7 +261,7 @@ vercel domains remove old-example.com --confirm-name old-example.com
 - `domains remove` takes the domain off the whole team, with its aliases and certificates. `domains move <domain> <team>` is for another team, not another project.
 - `domains verify` compares DNS with the records that one project expects; without `--project` it uses the linked project. The exit code is non-zero when DNS is wrong, so under `set -e` a misconfigured domain stops the script: handle it if later steps must still run.
 - `domains add <domain> <project> --redirect <other-domain> --redirect-status-code 308` makes a domain redirect. The default is 307.
-- **`domains buy` and `domains renew` spend money.** Name the paying team with `--scope <team>`. Without `--amount` the command charges nothing, prints the price as JSON (`.data.amount`, `.data.currency`) and **exits with a non-zero code by design**, so `set -e` or `|| exit` would throw the quote away: judge it by the JSON. After a person approves, run it once with `--amount <price> --json`; it refuses if the price has changed. `--no-wait` returns the order ID as soon as the order is accepted. After a failure check the order or `vercel domains inspect <domain>` before retrying, or the team can be charged twice.
+- **`domains buy` and `domains renew` spend money.** Name the paying team with `--scope <team>`. Always pass `--json`: with it (and in CI, or without a terminal) the command does not prompt, and without `--amount` it charges nothing, prints the price as JSON (`.data.amount`, `.data.currency`) and **exits with a non-zero code by design**, so `set -e` or `|| exit` would throw the quote away: judge it by the JSON. In an interactive terminal without `--json` it asks instead, and a "yes" is a charge. After a person approves, run it once with `--amount <price> --json`; it refuses if the price has changed. A purchase also needs what the quote lists as missing: the registrant's `--first-name`, `--last-name` and `--phone`, the e-mail and address flags or `--use-billing-details`, and exactly one of `--auto-renew` and `--no-auto-renew`. A renewal needs none of these. `--no-wait` returns the order ID as soon as the order is accepted. After a failure check the order or `vercel domains inspect <domain>` before retrying, or the team can be charged twice.
 
 ## vercel.json
 
@@ -286,7 +288,7 @@ vercel domains remove old-example.com --confirm-name old-example.com
 - A redirect is 308 by default and 307 with `"permanent": false`. For 301 or 302 use `statusCode`, and never together with `permanent`.
 - Rewrites run after the filesystem: a `source` that matches an existing file has no effect. `has` and `missing` do not work in `vercel dev`.
 - `api/*.ts` in `functions` matches one level only; `api/**/*.ts` matches all. `memory` cannot be set here with Fluid compute.
-- **Cron:** the time zone is UTC, names such as `MON` are not supported, and day of month and day of week cannot both be set. For "the 15th and every Tuesday" write two entries with the same path.
+- **Cron** (a legacy feature: Vercel says Cron Jobs will be migrated to [Schedules](https://vercel.com/docs/schedules), which add time zones): the time zone is UTC, names such as `MON` are not supported, and day of month and day of week cannot both be set. For "the 15th and every Tuesday" write two entries with the same path.
 - Cron jobs call the path with GET, on the production deployment only, and are not retried. Set `CRON_SECRET` and check `Authorization: Bearer <value>` in the handler. A redirecting path, for example because of `trailingSlash`, does not run the function.
 
 ## REST API Deployments
@@ -335,7 +337,7 @@ Plan quotas (deployments per day, upload size, function duration, log retention)
 | Error | Cause | Fix |
 | --- | --- | --- |
 | `unsupported_install` | `vercel upgrade` cannot update the copy that your shell runs | Run `vercel doctor` to find other copies and correct the `PATH` order |
-| `ROUTER_EXTERNAL_TARGET_ERROR` | An external rewrite or route target did not reply within 120 seconds | Make the external server respond within the limit |
+| `ROUTER_EXTERNAL_TARGET_ERROR` | Routing to an external target failed: a wrong route, an error answer from the target, or no reply within 120 seconds | Check the route, then that the external server is reachable, answers without error and within the limit, and that no firewall blocks the connection |
 | Deployment rejected and not created | More than 15,000 source files uploaded | Deploy with `--archive=tgz` |
 | Deployment fails on upload size | Source files exceed the plan's upload limit | Reduce the uploaded source files |
 | Build interrupted and deployment fails | Build Step ran past the build time limit | Shorten the build, for example with Incremental Static Regeneration |

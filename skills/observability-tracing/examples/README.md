@@ -14,5 +14,4 @@ event format (`trace_start` → steps with token counts and contract `meta` →
 python3 ../scripts/trace_view.py --traces-dir traces demo-run-001
 ```
 
-The same file ships with `multi-agent-engineering/eval-harness` — record here,
-score there.
+The same file ships with the `eval-harness` skill — record here, score there.

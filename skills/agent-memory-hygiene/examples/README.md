@@ -5,16 +5,18 @@ fixed `--now` so the freshness check is deterministic).
 
 | File | Role |
 |---|---|
-| `store.good.json` | Four healthy entries — each has a source and timestamp, no secrets, and the one untrusted-sourced entry is typed `note`, not `fact`. |
+| `store.good.json` | Four entries the lint finds nothing in when run with `--now 2026-07-06T00:00:00Z` — each has a source and a date, no known secret form, and the one untrusted-sourced entry is typed `note`, not `fact`. Without `--now` they are reported as too old. |
 | `store.bad.json` | One entry per rot: a secret (password + API key), a missing `source`, a 2024 entry (stale vs `--now` 2026-07-06), an inbound-DM "fact" (poison), and a duplicate of another entry. |
-| `selftest.sh` | Asserts healthy → 0; each rot and the size cap → 1; missing store → 2. |
+| `cases.json` | Every call `selftest.sh` makes: the two stores, and small inline stores for each secret form, trust-label and date finding. The key-like strings in it are made up. |
+| `selftest.sh` | Asserts nothing found → 0; each finding and the size cap → 1; missing store → 2. |
 
 Try it:
 
 ```bash
 python3 ../scripts/memory_lint.py --store store.bad.json --now 2026-07-06T00:00:00Z
-python3 ../scripts/memory_lint.py --store store.good.json --max-entries 2   # trip the size cap
+python3 ../scripts/memory_lint.py --store store.good.json --now 2026-07-06T00:00:00Z --max-entries 2   # trip the size cap
 ```
 
-Extend the secret patterns in `scripts/memory_lint.py` (`SECRETS`) for your own
-credential formats; tune `--max-age-days` to how fast your facts go stale.
+The secret patterns are a list of known forms, so a clean run means "none of
+these found", not "no secrets". Extend `SECRETS` in `scripts/memory_lint.py` for
+your own credential formats; tune `--max-age-days` to how fast your facts go stale.
