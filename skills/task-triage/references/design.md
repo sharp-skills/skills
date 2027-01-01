@@ -36,7 +36,9 @@ rules can only *add*, and the spine can't be touched by either.
 
 Keyword rules narrow the crew, so they are held to whole words: `post` does
 not match `postgres` or `posts` (write `posts?`; for a stem, `оплат\w*`).
-Matching ignores case. A goal that matches the rules of several templates is
+Matching ignores case (the goal is put in lower case first), so a keyword
+pattern may not begin with a flag such as `(?i)`: such a config ends with
+exit 2. A goal that matches the rules of several templates is
 not settled by the order of the rules: it takes the default template, as a
 goal that matches none does, and the `note` names the templates. Force rules
 and a short route's `extras` only add, so they match anywhere in the goal,
@@ -54,7 +56,8 @@ stops being scheduled.
 
 The reachability check turns that into CI: within the scope, walk entry
 events through publishes/subscribes until fixpoint; require a terminal event
-in the reachable set, and require that every agent in the scope started. Run
+in the reachable set, and require that every agent in the scope that
+subscribes to something started. Run
 it for **every template** whenever the registry or the triage config changes
 — both evolve, and their drift meets in the middle.
 

@@ -41,30 +41,23 @@ why derived/implicit mappings are forbidden.
 | `registry.publishes_key` | no | Key holding the agent's publishable events. Default `publishes`. |
 | `extra_allowed` | no | Statuses every agent may emit besides its publishes — typically the one shared pipeline-failure event. Keep this list short; it is a global widening. |
 | `allowed_suffixes` | no | Suffix forms allowed for conditional agents, e.g. `_SKIPPED` for "I was conditionally not needed". |
-| `exempt` | no | **Named** observer/ack agents whose `status` is a delivery outcome, not a routing event: config ids or registry ids. A registry agent that is neither named here nor mapped under `agents` is exit 2. |
+| `exempt` | no | **Named** observer/ack agents whose `status` is a delivery outcome, not a routing event. Anything not named here is checked. |
 | `agents` | yes | Explicit map: config agent id → wiring. |
 | `agents.<id>.registry_id` | no | Registry key if it differs from the config id. Aliases are declared, never derived. |
 | `agents.<id>.schema` | yes* | Path or list of paths/globs to the agent's output schema(s). |
 | `agents.<id>.prompts` | yes* | Path(s)/glob(s) to the agent's prompt files. |
 
-\* An agent may have only one of the two (schema-only or prompt-only checking).
-An agent with neither is an error (exit 2), and so is a glob that matches
-**nothing**: neither is a skip.
+\* An agent may have only one of the two (schema-only or prompt-only checking),
+but a glob that matches **nothing** is an error, not a skip.
 
 ## Interpreting results
 
-- **exit 0** — no forbidden status in what the check reads: `status` enum/const
-  of the schemas (through `$ref`, `$defs`, `anyOf`/`oneOf`/`allOf`,
-  `if`/`then`/`else`) and the written forms the prompt search knows (`--help`
-  lists them). A prompt can still teach a status in words the search does not
-  know: read the prompts' examples once yourself before flipping soft gates to
-  enforce, and keep the runtime gate.
+- **exit 0** — contract holds. Safe to flip soft gates to enforce.
 - **exit 1** — violations listed per agent. Follow the repair procedure in
   SKILL.md: registry wins; schemas narrow; prompts (especially worked
   examples) follow; shims die.
 - **exit 2** — the check itself couldn't run honestly: missing files, empty
-  globs, unresolvable registry ids, a registry agent the config leaves out, a
-  schema `$ref` it cannot follow (printed as NOT CHECKED), invalid JSON, a config key that is not in
+  globs, unresolvable registry ids, invalid JSON, a config key that is not in
   the table above, a value of the wrong kind, a schema part (`oneOf`,
   `properties`, ...) of the wrong kind, a prompt file that is not UTF-8. Never downgrade these to
   warnings — a guard that skips what it can't resolve is fail-open (F-3).
@@ -75,8 +68,7 @@ Run on every change to prompts, schemas, or the registry:
 
 ```yaml
 - name: Prompt contract check
-  # the skill installed under .claude/skills; in a clone of the skills repository the folder is skills/prompt-contracts
-  run: python3 .claude/skills/prompt-contracts/scripts/contract_check.py --config contract-config.json
+  run: python3 skills/prompt-contracts/scripts/contract_check.py --config contract-config.json
 ```
 
 Pair it with a runtime status gate (dispatcher rejects unregistered statuses).

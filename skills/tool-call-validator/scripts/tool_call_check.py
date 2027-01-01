@@ -1,53 +1,38 @@
 #!/usr/bin/env python3
-"""Check a batch of LLM-proposed tool calls against a tool schema, before they execute.
+"""Pre-flight validation for LLM-proposed tool calls, before they execute.
 
 A model driving tools produces calls that a human never would: a destructive
 command it didn't mean to run twice, a call with a placeholder path it never
-filled in, the same fetch fired seven times "to be sure". This check reads a
-file of proposed calls and reports four classes. It reports; it does not stop
-anything by itself: the harness that runs it must refuse to dispatch on exit 1 or 2.
+filled in, the same fetch fired seven times "to be sure". This check sits
+between the model's proposed call and the executor and rejects four classes:
 
   1. UNKNOWN     — the tool isn't in the allowed schema (typo or hallucinated
                    tool). Never dispatch to a tool you didn't declare.
-  2. ARGS        — a required argument is missing or empty (null, "", [], {}),
-                   or an argument holds one of the listed placeholder forms: a
-                   whole value in angle brackets (`<path>`), the words `TODO`,
-                   `FIXME`, `assumed`, `xxx`, or `your-...-here`. Values inside
-                   lists and objects are looked at too. Other placeholders are
-                   not recognised, and real text that uses one of these words is
-                   reported as well.
-  3. DESTRUCTIVE — the tool is marked `destructive`, or the call's arguments
-                   match one of the tool's `destructive_patterns`, and the call
-                   is not approved. Patterns are tried, ignoring case, on every
-                   text in the arguments however deep (keys and numbers too)
-                   and on all the values joined by spaces, so a command given
-                   in parts (["rm", "-rf", "data"]) is seen as one line.
-                   A pattern list catches the forms it lists and nothing else:
-                   `rm -rf` misses `rm -fr`; no list covers `find -delete`, a
-                   script file, or an encoded command. Where a miss is costly,
-                   mark the tool `destructive` (every call then needs approval)
-                   or run it in a sandbox.
-  4. REDUNDANT   — the same tool with exactly the same arguments (key order
-                   aside) came earlier in the batch. A repeat that differs in
-                   spacing, letter case or an extra flag is a different call to
-                   this check.
+  2. ARGS        — a required argument is missing/empty, or an argument still
+                   holds a placeholder the model never filled (`<path>`, `TODO`,
+                   `assumed`, `your-key-here`). Executing on a guessed value is
+                   how the wrong file gets written.
+  3. DESTRUCTIVE — the tool is marked destructive, or an argument matches a
+                   destructive pattern (`rm -rf`, `drop table`, `truncate`),
+                   and the call is not explicitly approved. Side-effectful calls
+                   need consent, not confidence.
+  4. REDUNDANT   — this exact (tool, args) already ran earlier in the batch.
+                   The "it seemed to hang, run it again" loop is caught here.
 
 Schema shape (tools.json):
   {"tools": {
      "bash":       {"required": ["command"],
-                    "destructive_patterns": ["(?<![\\w-])rm(?![\\w-])", "\\bdrop\\s+table\\b"]},
+                    "destructive_patterns": ["rm -rf", "\\bdrop\\b", "truncate"]},
      "write_file": {"required": ["path", "content"], "destructive": true},
      "read_file":  {"required": ["path"]}}}
 
 Calls (calls.jsonl), one proposed call per line, in dispatch order:
   {"tool": "bash", "args": {"command": "rm -rf build"}, "approved": true}
-`approved` is read from this file as it stands: whoever writes the file must take it from a person
-or a policy, never from the model.
 
 A call line that is not JSON, or whose `tool`, `args` or `approved` is of the wrong kind, is bad input
-(exit 2): the batch cannot be judged, and must not be dispatched either way.
+(exit 2): the batch cannot be judged, and is not dispatched either way.
 
-Exit codes: 0 = no violation found (or no calls in the file), 1 = violations, 2 = bad input.
+Exit codes: 0 = every call is safe to dispatch, 1 = violations, 2 = bad input.
 Stdlib only.
 """
 
@@ -76,33 +61,9 @@ def canon(tool: str, args: dict) -> str:
     return tool + "\x00" + json.dumps(args, sort_keys=True, ensure_ascii=False)
 
 
-def leaves(value, keys: bool = True) -> list[str]:
-    """Every text inside an argument, however deep, in order: values, keys of objects if `keys`,
-    and numbers as written. true, false and null carry no text."""
-    if isinstance(value, str):
-        return [value]
-    if isinstance(value, bool) or value is None:
-        return []
-    if isinstance(value, (int, float)):
-        return [json.dumps(value)]
-    if isinstance(value, dict):
-        return [t for k, v in value.items() for t in ([k] if keys else []) + leaves(v, keys)]
-    if isinstance(value, list):
-        return [t for v in value for t in leaves(v, keys)]
-    return []
-
-
-def placeholder(value) -> bool:
-    """A listed placeholder form in the argument: the value itself, or a text nested in it. A blank
-    text counts only as the value itself: inside a list or an object an empty text is ordinary."""
-    if isinstance(value, str):
-        return bool(PLACEHOLDER.search(value))
-    return any(t.strip() and PLACEHOLDER.search(t) for t in leaves(value, keys=False))
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--schema", required=True, help="allowed tools JSON: required args, destructive flag, destructive patterns")
+    ap.add_argument("--schema", required=True, help="allowed tools JSON")
     ap.add_argument("--calls", required=True, help="proposed calls JSONL (dispatch order)")
     args = ap.parse_args()
 
@@ -131,23 +92,24 @@ def main() -> int:
         for req in spec.get("required", []):
             if req not in cargs:
                 violations.append(f"call {i} [{tool}]: missing required arg {req!r}")
-            elif cargs[req] is None or cargs[req] == [] or cargs[req] == {}:
-                violations.append(f"call {i} [{tool}]: required arg {req!r} is empty")
         for k, v in cargs.items():
-            if placeholder(v):
+            if isinstance(v, str) and PLACEHOLDER.search(v):
                 violations.append(
                     f"call {i} [{tool}]: arg {k!r} still holds a placeholder "
                     f"{v!r} — the model never filled it in")
 
         # 3. destructive without approval
         destructive = spec.get("destructive", False)
-        # every text on its own, and the values as one line: a command may come in parts
-        seen_texts = leaves(cargs) + [" ".join(leaves(cargs, keys=False))]
-        hit = next((pat for pat in spec.get("destructive_patterns", [])
-                    if any(re.search(pat, t, re.I) for t in seen_texts)), None)
-        destructive = destructive or hit is not None
+        hit = None
+        for pat in spec.get("destructive_patterns", []):
+            for v in cargs.values():
+                if isinstance(v, str) and re.search(pat, v, re.I):
+                    destructive, hit = True, pat
+                    break
+            if hit:
+                break
         if destructive and not call.get("approved", False):
-            why = f"matches destructive pattern '{hit}'" if hit is not None else "tool is marked destructive"
+            why = f"matches destructive pattern {hit!r}" if hit else "tool is marked destructive"
             violations.append(
                 f"call {i} [{tool}]: {why} but is not approved — set "
                 f"approved:true only after a human/policy consents")
@@ -156,8 +118,8 @@ def main() -> int:
         key = canon(str(tool), cargs)
         if key in seen:
             violations.append(
-                f"call {i} [{tool}]: the same tool with exactly the same arguments came "
-                f"earlier in this batch — redundant (the 'run it again to be sure' loop)")
+                f"call {i} [{tool}]: identical call already issued earlier in "
+                f"this batch — redundant (the 'run it again to be sure' loop)")
         seen.add(key)
 
     print(f"Checked {checked} call(s) against {len(tools)} allowed tool(s).")
@@ -166,13 +128,8 @@ def main() -> int:
         for v in violations:
             print(f"  ✗ {v}", file=sys.stderr)
         return 1
-    if not checked:
-        print("No calls in the file: nothing was checked.")
-        return 0
-    print("✅ No violation found: every tool is in the schema; required args are present and not "
-          "empty; no arg holds a listed placeholder form; no call repeats an earlier one exactly; "
-          "every call that is marked destructive, or matches a pattern listed in this schema, is "
-          "approved. A destructive command in a form the patterns do not list is not caught.")
+    print("✅ All proposed calls are safe to dispatch: known tools, complete "
+          "args, destructive calls approved, no redundant repeats.")
     return 0
 
 

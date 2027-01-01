@@ -9,15 +9,10 @@ The single decision this skill turns on: a repair is allowed only if it **cannot
 change the parsed value**. On the safe side, and roughly all you should do
 deterministically:
 
-- Strip a ```json / ``` fence, when there is exactly one.
-- Ignore prose before/after a balanced JSON object, when that prose holds no
-  second `{`. Brackets inside strings do not count.
-- Remove a comma that stands directly before `}` or `]`, outside strings.
+- Strip a ```json / ``` fence.
+- Ignore prose before/after a balanced JSON block.
+- Remove trailing commas before `}` or `]`.
 - Trim surrounding whitespace.
-
-Picking one of two candidates is not a repair. A draft block followed by a final
-block, or an object in the reasoning followed by the answer, is a re-ask: taking
-the first is the first-match bug again.
 
 On the unsafe side — never do these silently:
 
@@ -39,9 +34,9 @@ doubt, fail to a re-ask; a clean failure is cheap, a silent wrong value is not.
 ```
 for attempt in 1..MAX:
     raw = model(prompt)
-    result = run output_validate.py --value   # exit 0 / 1
-    if result.exit == 0: return json(result.stdout)   # the object that was checked
-    prompt = original + "\nYour previous output was invalid: " + result.stderr
+    result = output_validate(raw, schema)     # exit 0 / 1
+    if result.ok: return result.object
+    prompt = original + "\nYour previous output was invalid: " + result.errors
 raise NeedsHuman(last_errors)
 ```
 
@@ -53,7 +48,8 @@ Two properties make it work:
   reproduces the same output.
 - **It is bounded.** Two or three attempts is almost always enough; a model that
   can't produce a valid object by then won't at attempt ten, and each retry
-  costs tokens and latency. Cap it and escalate to a human or a fallback.
+  costs tokens and latency. Cap it and escalate to a human or a fallback, the
+  same discipline `two-layer-critic` applies to review retries.
 
 The script deliberately does not run the model — it stays deterministic, offline,
 and testable. The loop lives in the caller, which is where the model and the cap
@@ -66,15 +62,10 @@ Validation is the safety net; a good prompt shrinks how often you need it:
 - Ask for *only* JSON, explicitly ("Respond with a single JSON object and no
   other text").
 - Provide the schema or a filled example in the prompt.
-- Use the provider's schema-constrained output when available — it removes the
-  fence-and-prose problem at the source and should come before this skill. For
-  Claude that is structured outputs
-  (<https://platform.claude.com/docs/en/build-with-claude/structured-outputs>).
-  Keep a check behind it: that page says a response might in rare cases not
-  match the schema, that a refusal or the token limit can end it early (check
-  the stop reason before parsing), and that some values are not enforced by the
-  API and must be checked in your code. A plain "JSON mode" without a schema
-  gives parseable JSON only: an out-of-range number still parses.
+- Use the provider's structured-output / JSON mode when available — it removes
+  the fence-and-prose problem at the source. Validation still runs, because JSON
+  mode guarantees *parseable*, not *schema-valid* (an out-of-range number is
+  still parseable), but you skip most extraction work.
 
 Extraction exists precisely because not every model or call supports a strict
 mode, and because "and no other text" is a request, not a guarantee.

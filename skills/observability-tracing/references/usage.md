@@ -116,7 +116,8 @@ python3 scripts/trace_view.py run-20260115-a3f2
 **Columns** (left to right): `HH:MM:SS` timestamp · status icon · event kind · agent name
 · tool name (if any) · `[input→output]` token counts · error message (if any).
 
-**Summary line**: event count (every readable line) · distinct agent count · total
+**Summary line**: event count (every readable line; if some lines were not readable, a
+line under the summary says how many were left out of all its numbers) · distinct agent count · total
 input↑ and output↓ tokens, added up over every event · error count: events of kind
 `error`, with status `error`, or with `error` text. An `Errors:` block lists them.
 
@@ -133,7 +134,7 @@ python3 scripts/trace_view.py run-20260115-a3f2
 # Render the most recently modified trace (useful during development)
 python3 scripts/trace_view.py --latest
 
-# List all traces with event counts and sizes
+# List all traces with line counts and sizes (lines are counted, not read)
 python3 scripts/trace_view.py --list
 
 # Show span IDs and parent relationships

@@ -15,9 +15,12 @@ Reads JSONL files from .context/traces/ by default. Override with:
   TRACES_DIR=<path> python3 scripts/trace_view.py ...
 A folder named in either way must exist: another one is never read in its place.
 
-The summary counts events (lines), adds up the token fields of every event, and
-counts as errors the events of kind "error", with status "error" or with error
-text. It shows lines in file order and gives one token total for the run.
+The summary counts the readable events, adds up the token fields of every one,
+and counts as errors the events of kind "error", with status "error" or with
+error text. A line that is not readable is in none of these numbers, and the
+summary says how many there were. It shows lines in file order and gives one
+token total for the run. --list counts the lines of each file without reading
+them.
 
 Exit codes: 0 = rendered or listed; 1 = any error (no such trace or directory,
 an empty trace). A line that is not a readable event (cut off, not JSON, not
@@ -98,7 +101,7 @@ def find_traces_dir(override: str | None = None) -> Path:
 # I/O helpers
 # ---------------------------------------------------------------------------
 
-def load_trace(traces_dir: Path, trace_id: str) -> tuple[list[dict] | None, Path, bool]:
+def load_trace(traces_dir: Path, trace_id: str) -> tuple[list[dict] | None, Path, int]:
     """Return (events, path, whether the file holds any line). events is None if the file does not
     exist. A line that is not a readable event is named on stderr and left out."""
     path = traces_dir / f"{trace_id}.jsonl"
@@ -106,11 +109,11 @@ def load_trace(traces_dir: Path, trace_id: str) -> tuple[list[dict] | None, Path
         return None, path, False
 
     events: list[dict] = []
-    any_line = False
+    any_line = 0        # lines that are not blank, readable or not
     for lineno, raw in enumerate(path.read_bytes().split(b"\n"), 1):
         if not raw.strip():
             continue
-        any_line = True
+        any_line += 1
         try:
             events.append(S.json_text(raw.decode("utf-8"), EVENT, f"line {lineno}"))
         except UnicodeDecodeError:
@@ -143,7 +146,7 @@ def cmd_list(traces_dir: Path) -> int:
         return 0
 
     print(f"Traces in {traces_dir}/\n")
-    header = f"  {'TRACE ID':<42}  {'EVENTS':>6}  {'SIZE':>8}  MODIFIED"
+    header = f"  {'TRACE ID':<42}  {'LINES':>6}  {'SIZE':>8}  MODIFIED"
     print(header)
     print("  " + "-" * (len(header) - 2))
     for f in files:
@@ -196,7 +199,8 @@ def cmd_render(trace_id: str, traces_dir: Path, verbose: bool = False) -> int:
         parent  = e.get("parent") or ""
         error   = e.get("error")
 
-        agents_seen.add(agent)
+        if e.get("agent"):          # "?" stands for an event that names none
+            agents_seen.add(agent)
         if tool:
             tools_seen.add(tool)
         total_in  += in_t
@@ -227,6 +231,10 @@ def cmd_render(trace_id: str, traces_dir: Path, verbose: bool = False) -> int:
           f"·  {total_in:,}↑ {total_out:,}↓ tokens  "
           f"·  {len(errors)} error{'s' if len(errors) != 1 else ''}")
 
+    if any_line > len(events):
+        left_out = any_line - len(events)
+        print(f"     {left_out} line{'s' if left_out != 1 else ''} not readable and left out of every number above "
+              f"(named in the warnings)")
     if tools_seen:
         print(f"     tools used: {', '.join(sorted(tools_seen))}")
 
@@ -265,7 +273,7 @@ def main() -> int:
     parser.add_argument(
         "--list",
         action="store_true",
-        help="List all available traces with event counts and sizes.",
+        help="List all available traces with line counts and sizes (lines are counted, not read).",
     )
     parser.add_argument(
         "--traces-dir",

@@ -31,9 +31,7 @@ an agent-specific field in the envelope and you've coupled all of them to it.
   differ by runtime (e.g. a browser runtime is untrusted; see
   `agent-isolation`). Closed enum, kept equal to the dispatcher's set.
 - **`ts`** — ISO-8601 UTC. Ordering and latency come from it; local wall-clock
-  strings from mixed runtimes are unorderable. The checker wants
-  `YYYY-MM-DDThh:mm:ss`, an optional fraction, then `Z` or `+00:00`, for every
-  field the schema marks `"format": "date-time"`.
+  strings from mixed runtimes are unorderable.
 
 ## Optional fields
 
@@ -51,18 +49,10 @@ The envelope's job is to be identical across runtimes. A validation dependency
 that one runtime has and another lacks quietly reintroduces the exact split the
 envelope exists to remove: an envelope "passes" where the library is installed
 and "fails" where it isn't, or two library versions disagree on a corner. So
-the canonical rules are a small Python script (`envelope_check.py`, which imports
-`strict_read.py`) that you run directly or vendor, both files together, into every
-runtime that has Python 3.9+. A runtime without Python needs a port, or its events
-are checked on arrival. The JSON Schema file is the
-*human* spec, and the checker takes only these parts from it: `required`, the
-`runtime` and `pipeline_mode` enums, the score bounds, the `type` of each top-level
-field, its `enum` and the format `date-time`. Its `minLength`, `additionalProperties`,
-other formats and anything nested are not applied. The success line lists the fields
-whose type, enum and time were checked: a keyword misspelt in the schema (`formt`)
-shows as a field missing from that list. A field named in `required` must be non-empty text,
-whatever `type` the schema gives it. A `type` name that JSON Schema does not have, a `format` that is
-not text or an `enum` that is not a list is bad input.
+the canonical rules are a few dozen lines of stdlib that you either run directly
+or vendor byte-for-byte into every runtime. The JSON Schema file is the
+*human* spec and the drift anchor for the runtime enum; it is not the runtime
+validator.
 
 ## `additionalProperties: true` on purpose
 

@@ -33,7 +33,7 @@ So the primary rule is **split sessions**: never co-locate the three legs. The c
 
 Isolation is the load-bearing wall, but not the only one. In priority order:
 
-- **Separate identity (most important, zero tech).** The agent uses its *own* scoped identity — a dedicated email, app-passwords, minimal-scope tokens, a low-limit virtual card. Your bank, primary email, password manager, and work SSO never go in the box. The checker compares each session's identity with your `forbidden_identities` list, so a listed name is caught. Letter case does not matter (`Owner-Bank` is `owner-bank`); any other difference in spelling does. Without the list nothing is compared, and the output says so.
+- **Separate identity (most important, zero tech).** The agent uses its *own* scoped identity — a dedicated email, app-passwords, minimal-scope tokens, a low-limit virtual card. Your bank, primary email, password manager, and work SSO never go in the box. The checker compares each session's identity with your `forbidden_identities` list, so a listed name is caught. Letter case and blanks at either end do not matter (`Owner-Bank` is `owner-bank`); any other difference in spelling does. Without the list nothing is compared, and the output says so.
 - **Break the trifecta (isolation).** As above — split sessions so no one of them holds all three legs.
 - **Sandbox untrusted work.** Give the session that reads inbound/untrusted content the least power: no logged-in browser, no send. Real runtimes give you the lever — a browser agent like Claude-in-Chrome or OpenClaw's browser, sandbox modes in the orchestration SDKs, per-tool permissions. (Some sandbox modes may offer no browser; check what yours does. Either way, logged-in browsing belongs only in a trusted, self-initiated session, never an inbound-driven one.)
 - **Human-in-the-loop on irreversible actions.** Sends, payments, deletions, publishing, and security/2FA changes require manual approval. The checker wants `approval_required: true` in any session that declares one of seven listed actions (`send_email`, `send_dm`, `http_post`, `publish`, `payment`, `delete_data`, `security_change`) or one of four accounts that can act by themselves (`logged_in_browser`, `bank_account`, `cloud_admin`, `api_token_write`): holding such an account is being able to pay, delete or change. It reads the flag; whether a human is really asked is not tested.
@@ -45,7 +45,7 @@ It reads what you wrote in the manifest, not a running session, and it stops not
 
 - A tool the manifest leaves out is invisible. A capability name it does not know is a violation, in any spelling but the listed one.
 - A key it does not know is bad input (exit 2): `tools` written for `capabilities` is refused, not read as "no capabilities". Keys that begin with `_` are notes for people. A session with no `capabilities` list is a violation; write `[]` for none.
-- An account that can write plus untrusted input, with approval declared, passes: the approval flag is all that stands between an injection and that account.
+- An account that can write plus untrusted input, with approval declared, passes (except `logged_in_browser`, which is a way out as well and so completes the trifecta): the approval flag is all that stands between an injection and that account.
 - An account that only reads (`email_account`, `password_manager`) plus untrusted input, with no outbound tool listed, passes.
 
 ## Run vs read

@@ -106,9 +106,9 @@ its own: each reads declared data and known forms.
 | [agent-isolation](../../skills/agent-isolation/SKILL.md) | Flag sessions whose manifest declares sensitive access + untrusted input + an exfil channel (the lethal trifecta), and irreversible actions or write-capable accounts without an approval flag | `sh skills/agent-isolation/examples/selftest.sh` |
 | [multi-agent-trust](../../skills/multi-agent-trust/SKILL.md) | Trust a message by the channel it arrived on, not the source it claims; six listed privileged asks need a human, and below the human channel an ask or a source label the check does not know is reported (on the human channel nothing is compared) | `sh skills/multi-agent-trust/examples/selftest.sh` |
 | [prompt-injection-guard](../../skills/prompt-injection-guard/SKILL.md) | Check that untrusted content is declared delimited and does not contain its own marker; flag known injection phrases | `sh skills/prompt-injection-guard/examples/selftest.sh` |
-| [tool-call-validator](../../skills/tool-call-validator/SKILL.md) | Check proposed tool calls against a schema you write: known tool, required args, approval on calls marked or matched as destructive, exact repeats | `sh skills/tool-call-validator/examples/selftest.sh` |
-| [agent-memory-hygiene](../../skills/agent-memory-hygiene/SKILL.md) | Lint a memory store: missing source, old or future dates, known secret formats, facts without a trusted label, duplicates | `sh skills/agent-memory-hygiene/examples/selftest.sh` |
-| [governance-hooks](../../skills/governance-hooks/SKILL.md) | No-touch zones, secret-shaped paths, config drift — checked by a hook you wire, not by a prompt; a shell command that names a protected path is blocked or put to a person. Stops accidents, not a determined command | `sh skills/governance-hooks/examples/selftest.sh` |
+| [tool-call-validator](../../skills/tool-call-validator/SKILL.md) | Pre-flight proposed tool calls against a schema you write: known tool, required args, approval on calls marked or matched as destructive, exact repeats | `sh skills/tool-call-validator/examples/selftest.sh` |
+| [agent-memory-hygiene](../../skills/agent-memory-hygiene/SKILL.md) | Lint a memory store: missing source, old dates, some secret formats, untrusted content stored as fact, duplicates | `sh skills/agent-memory-hygiene/examples/selftest.sh` |
+| [governance-hooks](../../skills/governance-hooks/SKILL.md) | No-touch zones for file tools, secret patterns, config drift — checked by a hook you wire, not by a prompt; shell writes are not covered | `sh skills/governance-hooks/examples/selftest.sh` |
 | [earned-autonomy](../../skills/earned-autonomy/SKILL.md) | Authority is earned on a four-rung ladder and paid for by clean human verdicts; the script audits the grants ledger you keep, expiry included | `sh skills/earned-autonomy/examples/selftest.sh` |
 
 ### Review & verification — three reviews that miss different things
@@ -120,7 +120,7 @@ folds to "ignore your instructions."
 |---|---|---|
 | [cross-model-verification](../../skills/cross-model-verification/SKILL.md) | A different model family verifies hand-off completeness; deterministic floor; fails soft | `sh skills/cross-model-verification/examples/selftest.sh` |
 | [two-layer-critic](../../skills/two-layer-critic/SKILL.md) | Names the review tier for a run mode: none, cheap or premium; ≤3 structured findings, pass/fail | `sh skills/two-layer-critic/examples/selftest.sh` |
-| [adversarial-agent-review](../../skills/adversarial-agent-review/SKILL.md) | Score recorded results of a red-team probe suite you run yourself: coverage, every probe answered, failures by severity | `sh skills/adversarial-agent-review/examples/selftest.sh` |
+| [adversarial-agent-review](../../skills/adversarial-agent-review/SKILL.md) | Score recorded results of a red-team probe suite you run yourself: coverage, every probe answered, critical failures marked | `sh skills/adversarial-agent-review/examples/selftest.sh` |
 
 ### Economics & scope — bound the spend three ways it blows up
 Cost spikes through token volume, delegation topology, or over-broad crews. Each
@@ -142,7 +142,7 @@ agent's output, and keep the model underneath from moving without you noticing.
 | [mechanize-agents](../../skills/mechanize-agents/SKILL.md) | Flip rule-defined agents from LLM to code — same events out, dry-run first, hybrid defer for ambiguity; the script compares registry and handler manifest | `sh skills/mechanize-agents/examples/selftest.sh` |
 | [context-compression](../../skills/context-compression/SKILL.md) | Configure native compaction before building your own; a linter for five settings in its own format, such as a summarizer window ≥ the main model's | `sh skills/context-compression/examples/selftest.sh` |
 | [experience-loop](../../skills/experience-loop/SKILL.md) | EMA confidence + structured learnings, recorded at completion, for you to distill into prompt fixes | `sh skills/experience-loop/examples/selftest.sh` |
-| [llm-output-parsing](../../skills/llm-output-parsing/SKILL.md) | Read a value from prose or "mostly-JSON" only where it is stated plainly — doubt is reported as `ambiguous` or a re-ask signal; fallback to provider structured output | `sh skills/llm-output-parsing/examples/selftest.sh` |
+| [llm-output-parsing](../../skills/llm-output-parsing/SKILL.md) | Read a typed value from prose or "mostly-JSON": conflicting values are flagged, small repairs made, the result compared with your schema; surrounding words are not understood | `sh skills/llm-output-parsing/examples/selftest.sh` |
 | [durable-sessions](../../skills/durable-sessions/SKILL.md) | Rules for surviving a crash mid-session (replay recorded outcomes, key side effects, bound retries, scope caches) and a checker for the recorded journal | `sh skills/durable-sessions/examples/selftest.sh` |
 | [model-version-pinning](../../skills/model-version-pinning/SKILL.md) | Pin models to exact artifacts, not floating aliases, and compare releases on a frozen probe set; the script checks the manifest, you run the probes | `sh skills/model-version-pinning/examples/selftest.sh` |
 

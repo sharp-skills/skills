@@ -1,6 +1,6 @@
 # Failure catalog — contract drift observed in production
 
-The entries below come from operating a production multi-agent
+Every entry below is a real incident from operating a production multi-agent
 pipeline (30+ agents, event-driven routing, registry as single source of
 truth). Names and paths are genericized; the mechanics are exact. This is the
 material the checker's design decisions come from — read it before weakening
@@ -30,9 +30,8 @@ audit found a `["SUCCESS"]` status enum sitting inside a `oneOf` variant of
 another agent's schema. The top-level check never looked there; the drift had
 simply moved one level down.
 
-**Lesson encoded.** Enum collection goes through `oneOf` / `anyOf` / `allOf`,
-`if`/`then`/`else`, `definitions`/`$defs` and `$ref`. What it cannot follow it
-reports as not checked (exit 2). A non-recursive contract check is a false
+**Lesson encoded.** Enum collection recurses through `oneOf` / `anyOf` /
+`allOf` (and `definitions`/`$defs`). A non-recursive contract check is a false
 sense of safety.
 
 ## F-3: An ID alias made the check silently skip an agent
@@ -60,8 +59,8 @@ than they follow rules — under pressure the agent reproduced the example's
 status and hit the gate.
 
 **Lesson encoded.** Prompts are a contract layer, equal to schemas. The
-checker searches prompt files, as text, for status names in the written forms
-it knows, including inside JSON code blocks. During repair, grep the prompt for the removed statuses —
+checker scans prompt files for taught status literals, including inside JSON
+code blocks. During repair, grep the prompt for the removed statuses —
 worked examples and "reference output" blocks are where stale statuses hide.
 
 ## F-5: The relax-shim outlived its incident

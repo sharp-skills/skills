@@ -25,10 +25,12 @@ Checks over a sessions manifest:
                   below) or an account that can act by itself (WRITE_ACCOUNTS)
                   must say approval_required: true. Only the flag is read, not
                   whether a human is really asked. An approved session that holds
-                  such an account together with untrusted input is not flagged.
+                  such an account together with untrusted input is not flagged,
+                  except logged_in_browser, which completes the trifecta.
   C. IDENTITY   — every session names an identity, and none is on your
                   forbidden_identities list (your primary email, bank, password
-                  manager, work SSO), compared without regard to letter case. The
+                  manager, work SSO), compared without regard to letter case
+                  or blanks at either end. The
                   agent uses its OWN scoped identity; master accounts never go in
                   the box. Without the list, identities are not compared.
   D. CLASSIFIED — every session lists its capabilities, and every name is known
