@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Validate a multi-agent registry JSON file for wiring consistency.
+"""Check the event wiring declared in a multi-agent registry JSON file.
+
+It reads this file only, not the running bus. Of an agent's fields only "id" is required: a missing
+or misspelt "subscribes_to" or "publishes" counts as an empty list, and repeated ids are not reported.
 
 Exit codes: 0 = no errors (warnings allowed), 1 = errors, or a registry that is
 missing, not JSON, or does not have the declared shape (REGISTRY below), which includes
@@ -130,18 +133,23 @@ def validate(registry_path):
                     f" registry says {expected}, bus_graph says {actual}"
                 )
 
-    return errors, warnings
+    compared = "bus_graph matches subscribes_to" if bus_derives else "bus_graph not compared"
+    return errors, warnings, f"{len(agents)} agent(s); {compared}"
 
 
 def main():
     parser = argparse.ArgumentParser(
         prog="validate_registry.py",
-        description="Validate a multi-agent registry JSON file for wiring consistency.",
+        description="Check the event wiring declared in a multi-agent registry JSON file (not the running bus).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""\
 EXIT CODES
   0   No errors. Warnings (dead-end publishes) may be printed but are not blocking.
-  1   One or more ERROR conditions detected.
+  1   One or more ERROR conditions detected, or the registry cannot be read.
+
+NOT CHECKED
+  A missing or misspelt subscribes_to or publishes (read as an empty list),
+  repeated ids, level, prompt_file, active_modes, and the running bus.
 
 CHECKS
   orphan subscription
@@ -176,14 +184,14 @@ TERMINAL EVENTS
   WARN is issued for them.
 
 EXAMPLES
-  python scripts/validate_registry.py registry.json
-  python scripts/validate_registry.py --help
+  python3 .claude/skills/registry-ssot/scripts/validate_registry.py registry.json
+  python3 .claude/skills/registry-ssot/scripts/validate_registry.py --help
 """,
     )
     parser.add_argument("registry", help="Path to the registry JSON file")
     args = parser.parse_args()
 
-    errors, warnings = validate(args.registry)
+    errors, warnings, checked = validate(args.registry)
 
     for line in warnings:
         print(line)
@@ -191,9 +199,9 @@ EXAMPLES
         print(line)
 
     if not errors and not warnings:
-        print("OK     registry is valid")
+        print(f"OK     no wiring errors found in {checked}")
     elif not errors:
-        print("OK     no errors (warnings above)")
+        print(f"OK     no wiring errors found in {checked} (warnings above)")
 
     return 1 if errors else 0
 

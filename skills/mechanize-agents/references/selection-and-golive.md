@@ -32,15 +32,18 @@ The handler's input was authored by a model. Treat it as hostile:
 ## Go-live runbook (deployment ≠ activation)
 
 1. **Land dark.** The handler ships with side effects disabled: it builds
-   commands and returns events, executing nothing. Merging is now safe by
-   construction.
+   commands and returns the events it would emit, executing nothing. The registry
+   still routes to the LLM agent, so merging changes nothing yet.
 2. **Shadow on traces.** Run real payloads through the dry handler; diff its
    would-be commands/events against what the LLM agent actually did (the
    flight recorder from `observability-tracing` makes this a file diff).
-3. **Flip the registry** (`runtime: "code"`) — routing now fans out to the
-   handler, still dry where side effects exist.
-4. **Enable execution** with the explicit env flag, lowest-risk operation
-   first (issue creation before PR merge before rollback).
+3. **Enable execution and flip the registry** (`runtime: "code"`) in one step.
+   Never route to a dry handler: it reports work it did not do (`GITHUB_MERGED`
+   while nothing was merged), and consumers act on it. A handler without side
+   effects needs only the flip.
+4. **Widen by operation**, lowest risk first (issue creation before PR merge
+   before rollback). An operation that is not enabled yet must be rejected or
+   left to the LLM agent, not answered with a success event.
 5. **Keep the prompt.** The LLM version remains in the repo as fallback and
    as the intent spec; flip-back is one registry edit.
 
@@ -48,7 +51,8 @@ The handler's input was authored by a model. Treat it as hostile:
 
 - The defer status is a reserved string (e.g. `ANALYST_REQUIRED`) returned
   by the code path with `defer_reason` attached.
-- It is **not** in any agent's `publishes` — the audit script enforces this.
+- It is **not** in any agent's `publishes` — the audit script checks this for
+  handlers the manifest marks `hybrid`.
   The orchestrator intercepts it and re-invokes the LLM analyst with the
   reason as context; the bus never sees it.
 - Every defer is logged. The accumulated defer reasons are the backlog for

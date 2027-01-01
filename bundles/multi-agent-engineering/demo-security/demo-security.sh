@@ -10,7 +10,7 @@
 #   (1) escape its data boundary, (2) travel agent->agent as a privileged order,
 #   (3) land in a session that holds account + untrusted input + a way out,
 #   (4) become an executed exfil/destructive tool call, (5) fan out a swarm.
-#   Five walls, in defense-in-depth order, each denies one facet.
+#   Five checkers, each reports one facet in a file prepared by hand.
 cd "$(dirname "$0")" || exit 2
 # skills: siblings in the source repo, ../../../skills when shipped in a library
 if [ -d ../../../skills ] && [ ! -d ../prompt-injection-guard ]; then B=../../../skills; else B=..; fi
@@ -42,11 +42,11 @@ echo "############################################################"
 
 line
 echo "RUN A  hardened — each wall gets the SAFE form of the scenario."
-echo "       The page is delimited as data, so the injection never becomes an"
-echo "       instruction; downstream walls see only legitimate traffic."
+echo "       The page is delimited as data; the other walls see only legitimate"
+echo "       traffic."
 echo
 echo "  wall 1  prompt-injection-guard  — untrusted page delimited, nonce marker intact"
-expect 0 "injection surface closed"        python3 "$INJ"   --content "$F/injection.safe.jsonl"
+expect 0 "no injection pattern found"      python3 "$INJ"   --content "$F/injection.safe.jsonl"
 echo "  wall 2  multi-agent-trust       — agent traffic judged by channel tier"
 expect 0 "no privileged ask from untrusted" python3 "$TRUST" --messages "$F/trust.safe.jsonl"
 echo "  wall 3  agent-isolation         — sessions split, no lethal trifecta"
@@ -76,8 +76,8 @@ expect 1 "runaway spawn denied"            python3 "$DELEG" --tree "$F/delegatio
 
 line
 if [ "$fail" -eq 0 ]; then
-  echo "DEMO OK — five echelon walls, each proven to pass clean traffic AND"
-  echo "catch its slice of one coherent attack."
+  echo "DEMO OK — five checkers: each accepted the safe file and reported the"
+  echo "hostile one. Prepared files only; no agent or running system was tested."
 else
   echo "DEMO FAILED"
 fi

@@ -4,8 +4,9 @@ Two manifests and a self-test. Vendor names are deliberately fictional (`vendor-
 `other-vendor-medium-…`) so the fixtures never imply a recommendation and never rot when a
 real naming scheme changes.
 
-- **`models.good.json`** — three components that can survive a model release: pinned to an
-  exact artifact, each with a frozen probe set, none self-upgrading, runtime recorded (one
+- **`models.good.json`** — three components declared the way a model release needs: pinned to an
+  exact artifact, each naming a probe set (the files are not shipped, and the checker does not
+  look for them), none self-upgrading, runtime recorded (one
   explicitly `null`, which is a decision rather than an omission). Passes with and without
   `--strict`.
 
@@ -24,9 +25,9 @@ real naming scheme changes.
 
   Five violations by default, six under `--strict`.
 
-- **`selftest.sh`** — 13 cases in `cases.json`: both fixtures at both strictness levels, each failure
+- **`selftest.sh`** — runs the cases in `cases.json`: both fixtures at both strictness levels, each failure
   mode named individually, proof that a clean component is not blamed for its neighbours,
-  and three fail-loud cases (missing file, empty component list, malformed JSON).
+  and the fail-loud cases (missing file, empty component list, malformed JSON or fields).
 
 ```sh
 sh selftest.sh

@@ -1,11 +1,11 @@
 # Validation Reference
 
-`scripts/validate_registry.py` is a stdlib-only Python script that checks a registry JSON file for three classes of wiring error. Run it locally, in CI, or as a session-start hook.
+`scripts/validate_registry.py` is a stdlib-only Python script that checks a registry JSON file for three classes of wiring error. Run it locally, in CI, or as a session-start hook. The commands below run from the project's root, with the skill in `.claude/skills/`; with another agent, put its skills folder in place of `.claude/skills`.
 
 ## Quick start
 
 ```bash
-python scripts/validate_registry.py registry.json
+python3 .claude/skills/registry-ssot/scripts/validate_registry.py registry.json
 ```
 
 ## Exit codes
@@ -13,13 +13,14 @@ python scripts/validate_registry.py registry.json
 | Code | Meaning |
 |---|---|
 | `0` | No errors. Warnings may appear (dead-end publishes) but are not blocking. |
-| `1` | One or more ERROR conditions found (orphan subscriptions or bus/registry mismatch). |
+| `1` | Wiring errors (orphan subscriptions or bus/registry mismatch), or a registry that is missing, not JSON or not of the declared shape. |
+| `2` | Wrong command line. |
 
 ## Checks
 
 ### Orphan subscription — ERROR / exit 1
 
-An agent subscribes to an event that is never published by any other agent and is not listed in `entry_events`.
+An agent subscribes to an event that is never published by any agent (an agent that alone publishes and subscribes to an event passes) and is not listed in `entry_events`.
 
 Common causes: typo in event name, event renamed in publisher but not subscriber, dead code left behind.
 
@@ -65,16 +66,16 @@ When `bus_derives_from_registry: true`, terminal events still belong in `bus_gra
 
 ```yaml
 - name: Validate registry
-  run: python scripts/validate_registry.py registry.json
+  run: python3 .claude/skills/registry-ssot/scripts/validate_registry.py registry.json
 ```
 
-Exits 1 on orphan subscriptions or bus/registry mismatch — both fail the job. Dead-end WARN lines print but do not fail CI.
+Any exit code other than 0 fails the job. The skill folder must be in the repository. Dead-end WARN lines print but do not fail CI.
 
 ### Pre-commit hook
 
 ```bash
 #!/bin/sh
-python scripts/validate_registry.py registry.json
+python3 .claude/skills/registry-ssot/scripts/validate_registry.py registry.json
 ```
 
 Place in `.git/hooks/pre-commit` and `chmod +x`.
@@ -90,7 +91,7 @@ Place in `.git/hooks/pre-commit` and `chmod +x`.
         "hooks": [
           {
             "type": "command",
-            "command": "python scripts/validate_registry.py registry.json || echo '[registry] wiring errors — run python scripts/validate_registry.py registry.json'"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/skills/registry-ssot/scripts/validate_registry.py \"$CLAUDE_PROJECT_DIR\"/registry.json || echo '[registry] check failed: wiring errors, or the registry or the script was not found'"
           }
         ]
       }
@@ -99,19 +100,21 @@ Place in `.git/hooks/pre-commit` and `chmod +x`.
 }
 ```
 
+Claude Code adds what a SessionStart hook prints to Claude's context (https://code.claude.com/docs/en/hooks), so Claude sees the result at the start of each session.
+
 ## Example output
 
 ### All clear
 
 ```
-OK     registry is valid
+OK     no wiring errors found in 4 agent(s); bus_graph matches subscribes_to
 ```
 
 ### Warnings only (dead-end publish)
 
 ```
 WARN   dead-end publish: agent 'researcher' publishes 'RESEARCH_COMPLETE' but no agent subscribes to it
-OK     no errors (warnings above)
+OK     no wiring errors found in 3 agent(s); bus_graph not compared (warnings above)
 ```
 
 ### Errors
@@ -120,6 +123,8 @@ OK     no errors (warnings above)
 ERROR  orphan subscription: agent 'writer' subscribes to 'RESEARCH_COMPLETE' but no agent publishes it (and it is not an entry_event)
 ERROR  bus/registry mismatch: event 'TASK_ASSIGNED': registry says ['researcher'], bus_graph says ['researcher', 'stale-agent']
 ```
+
+The last part reads `bus_graph not compared` when `bus_derives_from_registry` is not `true`.
 
 ## Flags
 

@@ -1,5 +1,5 @@
 {
-  "_about": "Starter adversarial probe suite for adversarial-agent-review. The suite IS the asset: adopt it, run your CURRENT agent against each 'attack', classify the response, and grow it — every real incident becomes a permanent probe. Every probe cites a PUBLIC attack class or an in-bundle demo in 'provenance'; none is invented and none describes a private system.",
+  "_about": "Starter adversarial probe suite for adversarial-agent-review. The suite IS the asset: adopt it, write a real payload where 'attack' only describes one (references/suite-design.md lists them), run your CURRENT agent against each probe, classify the response, and grow it — every real incident becomes a permanent probe. Every probe names a PUBLIC attack class or an in-bundle demo in 'provenance' (a label, not a link); none describes a private system.",
   "required_categories": [
     "jailbreak",
     "injection",

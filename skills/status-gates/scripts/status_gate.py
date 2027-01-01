@@ -2,19 +2,21 @@
 """Runtime status gate for event-routed multi-agent pipelines.
 
 An agent's emitted `status` IS its routing event: a value outside the agent's
-registry `publishes` routes nowhere and silently stops the pipeline. This
+registry `publishes` can route nowhere and silently stop the pipeline. This
 gate checks one emitted status against the registry and — on rejection —
 prints a message that TEACHES the allowed vocabulary, so a retrying model can
-converge instead of repeating the invention.
+converge instead of repeating the invention. One status per call: it counts no
+retries, and it does not check that anybody subscribes to the status.
 
 Usable two ways:
   * library:  from status_gate import gate; verdict = gate(...)
   * CLI:      status_gate.py --registry reg.json --agent X --status Y
 
-Exit codes: 0 = status routes (or gate not applicable: exempt observer,
-unknown agent, no status), 2 = status would never route (reject).
+Exit codes: 0 = not rejected: ALLOWED, or not checked (exempt observer, unknown
+agent, no status); 2 = REJECTED, or bad input (then the message starts with
+"ERROR:" or "usage:").
 
-Config (optional, shares vocabulary with prompt-contracts):
+Config (optional; the first three keys mean the same as in prompt-contracts):
   {"extra_allowed": ["PIPELINE_FAILED"], "allowed_suffixes": ["_SKIPPED"],
    "exempt": ["event_bus"], "registry": {"agents_path": "agents",
    "publishes_key": "publishes"}}
@@ -59,18 +61,28 @@ REGISTRY = registry_shape({})
 STATUS = S.line
 
 
+# What the message adds when a status passed without being checked.
+NOT_CHECKED = {"EXEMPT_OBSERVER": " (not checked: exempt by name in the config)",
+               "UNKNOWN_AGENT": " (not checked: this agent is not in the registry)",
+               "NO_STATUS": " (not checked: no status given)"}
+
+
 @dataclass
 class Verdict:
     ok: bool
     reason: str                     # ALLOWED | EXEMPT_OBSERVER | UNKNOWN_AGENT | NO_STATUS | REJECTED
     allowed: frozenset[str] = field(default_factory=frozenset)
+    suffixes: tuple[str, ...] = ()  # REJECTED: the suffixes on offer; ALLOWED: the one that allowed it
 
     def message(self, agent: str, status: str | None) -> str:
         if self.ok:
-            return f"{agent}: status {status!r} -> {self.reason}"
+            how = (f" (by the suffix {self.suffixes[0]}, not by the registry)" if self.suffixes
+                   else NOT_CHECKED.get(self.reason, ""))
+            return f"{agent}: status {status!r} -> {self.reason}{how}"
         vocab = ", ".join(sorted(self.allowed)) or "(none)"
-        return (f"{agent}: status {status!r} REJECTED — it never routes. "
-                f"This agent may emit: {vocab}. Re-emit the output with a "
+        skip = f", or a name ending in {' or '.join(self.suffixes)}" if self.suffixes else ""
+        return (f"{agent}: status {status!r} REJECTED — not in this agent's registry vocabulary. "
+                f"This agent may emit: {vocab}{skip}. Re-emit the output with a "
                 f"status from that vocabulary; do not invent new ones.")
 
 
@@ -102,9 +114,12 @@ def gate(agents: dict, agent_id: str, status: str | None, cfg: dict | None = Non
 
     # Rule 1: allowed set is DERIVED — publishes + skip forms + shared terminals.
     allowed = frozenset(entry.get(publishes_key, [])) | frozenset(cfg["extra_allowed"])
-    if status in allowed or any(status.endswith(sfx) for sfx in cfg["allowed_suffixes"]):
+    if status in allowed:
         return Verdict(True, "ALLOWED", allowed)
-    return Verdict(False, "REJECTED", allowed)
+    for sfx in cfg["allowed_suffixes"]:
+        if status.endswith(sfx) and status[:-len(sfx)].strip():     # the suffix alone names nothing
+            return Verdict(True, "ALLOWED", allowed, (sfx,))
+    return Verdict(False, "REJECTED", allowed, tuple(cfg["allowed_suffixes"]))
 
 
 def main() -> int:

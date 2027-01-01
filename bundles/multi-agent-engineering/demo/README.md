@@ -1,7 +1,6 @@
 # End-to-end composition demo
 
-The skills in this bundle are not a pile of singles — they compose into one
-system. This demo proves it: a tiny multi-agent run wired through **five skills
+A tiny scripted multi-agent run wired through **five skills
 over one shared registry and one trace**, stdlib Python only, offline,
 deterministic.
 
@@ -29,17 +28,16 @@ registry.json  ──(single source of truth)──┐
 ```
 
 Every arrow is a **real shipped script** from the skill, run against the same
-two files — not a reimplementation. The demo is the integration test for the
-bundle's central claim.
+two files — not a reimplementation.
 
-## What each step proves
+## What each step shows
 
 | Step | Skill | What you see |
 |---|---|---|
-| 1 | `registry-ssot` | The shared `registry.json` is valid wiring (no orphans, dead-ends, or drift). |
+| 1 | `registry-ssot` | The wiring in the shared `registry.json` has no orphans or dead-ends, and its `bus_graph` matches the subscriptions. |
 | 2 | `registry-ssot` + `status-gates` + `observability-tracing` | The pipeline routes by **deriving** the next agent from the registry's bus graph; each emitted status is gated at the routing boundary before it routes; each step lands in the trace. |
 | 3 | `observability-tracing` | `trace_view.py` replays the run as a timeline — logged once, viewed without re-running. |
-| 4 | `eval-harness` | `eval_run.py` scores the recorded outputs against a structural rubric (100.0, no flags). |
+| 4 | `eval-harness` | `eval_run.py` scores the recorded outputs against a structural rubric (100.0, no flags). The scripted confidences are on a 0-100 scale, which the default 0.7 threshold does not test. |
 | 5 | `cost-budgeting` | `budget_check.py` reads the *same* trace and confirms every agent stayed within its per-agent token budget. |
 | 6 | `status-gates` | The engineer emits a plausible-but-unroutable `SUCCESS`; the gate **rejects it with the allowed vocabulary** and the run fails *loudly* with `PIPELINE_FAILED` — instead of routing nowhere and stalling with every component reporting success. |
 

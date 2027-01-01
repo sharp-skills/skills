@@ -2,7 +2,7 @@
 
 This rubric scores whether recorded multi-agent outputs are well-formed and in contract. It is deliberately generic: projects can configure required fields, thresholds, schema hints, and blocking flags without importing any private pipeline vocabulary.
 
-Structural score answers: "Can this output be trusted as a comparable, machine-checkable artifact?" It does not answer: "Is the output true, insightful, or useful?"
+Structural score answers: "Is this event complete and in the agreed form?" It does not answer: "Is the output true, insightful, or useful?"
 
 ## Inputs
 
@@ -49,15 +49,15 @@ The bundled script computes an event score from four weighted components:
 
 | Component | Default weight | What it checks |
 |---|---:|---|
-| Trace shape | 40 | Required trace fields exist and have basic types. |
+| Trace shape | 40 | In scored events, required trace fields exist and have basic types. |
 | Contract fields | 25 | Configured output/metadata fields are present when applicable. |
-| Confidence | 15 | A confidence-like numeric value, if configured/present, meets threshold. |
+| Confidence | 15 | A confidence-like numeric value, if configured/present, meets the threshold (0.7 by default, for values on a 0-1 scale). |
 | Schema hints | 10 | Optional schema-valid indicators do not report failure. |
 | Status and alerts | 10 | Error statuses, error text, or configured alert labels are absent. |
 
 The score is clamped to 0-100. Missing optional signals do not always fail by default; configure stricter behavior when your pipeline emits those signals reliably.
 
-Overall score is the arithmetic mean of scored agent events. By default, lifecycle events such as `trace_start`, `trace_end`, `tool_call`, and `tool_result` are parsed for blocking errors but are not counted as agent output quality events unless configured.
+Overall score is the mean of the per-agent mean scores, so an agent with one event weighs as much as one with nine. By default, lifecycle events such as `trace_start`, `trace_end`, `tool_call`, and `tool_result` are parsed for blocking errors but are not counted as agent output quality events unless configured.
 
 ## Flags
 
@@ -70,9 +70,9 @@ Flags are stable strings intended for CI logs and dashboards. The default evalua
 - `SCHEMA_INVALID:<event-index>` — schema hint reported failure.
 - `EVENT_STATUS_ERROR:<event-index>:<status>` — event status indicates failure.
 - `EVENT_ERROR_PRESENT:<event-index>` — an error field contains text.
-- `ALERT_PRESENT:<event-index>:<label>` — alert-like metadata contains a configured or generic alert label.
+- `ALERT_PRESENT:<event-index>:<label>` — alert metadata contains a label listed in `blocking_labels` (any label, if that list is empty).
 - `NO_SCORABLE_EVENTS` — no events matched the configured output event kinds.
-- `JUDGE_UNAVAILABLE` — `--judge` was requested but the stub is not connected.
+- `JUDGE_UNAVAILABLE` — a judge was requested but no command was given, or the command gave no usable verdict (the line above it says why).
 
 Blocking flags cause exit code 1 even when the numeric score is above threshold. Parse/config errors use exit code 2 instead.
 
@@ -126,7 +126,7 @@ Example:
 }
 ```
 
-All five weight values must sum to 100. Partial overrides are merged with defaults, so any override that changes the total is rejected as a configuration error instead of silently shifting the maximum achievable score. So is a key the rubric does not know (a misspelt setting would otherwise be ignored) and a setting of the wrong type; a trace line that holds `NaN`, infinity or a number that overflows (`1e999`) is bad input (exit 2), never a confidence that passes every threshold.
+All five weight values must sum to 100. Partial overrides are merged with defaults, so any override that changes the total is rejected as a configuration error instead of silently shifting the maximum achievable score. So is a key the rubric does not know (a misspelt setting would otherwise be ignored) and a setting of the wrong type; a trace line that holds `NaN`, infinity or a number that overflows (`1e999`) is bad input (exit 2), never a confidence that passes the threshold.
 
 ### Required event fields
 
@@ -154,9 +154,10 @@ This pattern checks "the output contract was represented" without logging the ou
 
 The confidence block is generic. Choose any metadata key that your pipeline emits, such as `confidence`, `quality_confidence`, or `contract_confidence`.
 
-- If `required` is `false`, missing confidence is flagged as informational and the confidence component receives partial credit.
+- If `required` is `false`, missing confidence raises no flag and the confidence component receives partial credit (three quarters).
 - If `required` is `true`, missing confidence receives no confidence credit and emits a blocking contract flag.
 - If `blocking` is `true`, below-threshold confidence emits a blocking `LOW_CONFIDENCE` flag. If `false`, it emits `LOW_CONFIDENCE_INFO` and only affects the numeric score.
+- The value is compared with `threshold` as it stands; the script does not guess a scale. The default 0.7 fits values from 0 to 1. If your agents log 0-100, set the threshold on that scale (e.g. 70): with 0.7, a confidence of 3 out of 100 passes.
 - Thresholds should be calibrated on real traces; do not copy another project's value blindly.
 
 ### Opportunistic schema validation
@@ -175,16 +176,16 @@ Structural evaluation should surface both explicit failures and warning labels:
 
 - `status` in `blocking_statuses` is blocking.
 - non-empty `error` is blocking.
-- alert-like metadata in configured `meta_keys` is blocking when it matches a configured label, and flagged generically when it is non-empty.
+- alert-like metadata in configured `meta_keys` is blocking when it matches a label in `blocking_labels` (compared without regard to capitals); other labels are ignored, without a flag. An empty `blocking_labels` makes every label blocking.
 
 Keep alert labels generic to your project and avoid names that encode private process details.
 
 ## CI gating
 
-Recommended CI command:
+Recommended CI command, from the project root (put your agent's skills folder in place of `.claude/skills`):
 
 ```bash
-python3 multi-agent-engineering/eval-harness/scripts/eval_run.py --latest --min-score 85
+python3 .claude/skills/eval-harness/scripts/eval_run.py --latest --min-score 85
 ```
 
 Use exit codes as the integration contract:

@@ -61,5 +61,5 @@ The input is the same per-trace JSONL the bundle's flight recorder writes — re
 
 - `observability-tracing` — produces the token-per-event records this skill consumes; without the flight recorder there is nothing to budget against.
 - `eval-harness` — quality regression and cost regression are siblings; run both against the same trace, baseline both.
-- `status-gates` — its retry cap is the enforcement half of rule 3's economics.
+- `status-gates` — its rule of a capped retry is the other half of rule 3's economics; your dispatcher has to enforce it.
 - `task-triage` — the largest cost lever of all: the cheapest agent call is the one that never runs.

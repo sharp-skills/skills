@@ -1,14 +1,16 @@
 ---
 name: status-gates
-description: Validate every agent's emitted status at the dispatcher boundary of an event-routed multi-agent system, rejecting statuses the routing registry never publishes — with an explanation that teaches the model the allowed vocabulary and a retry cap that prevents infinite reject loops. Use this when an agent output "succeeds" but the pipeline silently stops, when a model invents status values under pressure, when retries loop forever on the same rejection, or as the runtime companion to static prompt-contract checking.
+description: Validate every agent's emitted status at the dispatcher boundary of an event-routed multi-agent system, rejecting a status that a known agent's registry entry does not publish (shared failure and `*_SKIPPED` forms are allowed) — with a message that teaches the model the allowed vocabulary, and a retry-cap rule for your dispatcher to apply. Use this when an agent output "succeeds" but the pipeline silently stops, when a model invents status values under pressure, when retries loop forever on the same rejection, or as the runtime companion to static prompt-contract checking.
 license: Apache-2.0
+metadata:
+  version: "1.1.0"
 ---
 
 # Status Gates at the Routing Boundary
 
-In an event-routed pipeline the agent's output `status` is consumed as a routing event: it decides who runs next. A status the registry doesn't know doesn't crash anything — it simply routes nowhere, and the pipeline stops with every component reporting success. The gate closes exactly that hole: at the moment an output becomes a routing decision, check the status against the agent's registry vocabulary, and reject invalid ones **loudly, with the allowed list in the rejection**.
+In an event-routed pipeline the agent's output `status` is consumed as a routing event: it decides who runs next. A status the registry doesn't know doesn't crash anything — it simply routes nowhere, and the pipeline stops with every component reporting success. The gate closes that hole for agents the registry knows: at the moment an output becomes a routing decision, check the status against the agent's registry vocabulary, and reject invalid ones **loudly, with the allowed list in the rejection**.
 
-Static contract checking (see `prompt-contracts`) guarantees the files *agree*; this gate handles the case files can't cover — the model disobeying an agreed contract at runtime. You need both: they fail differently.
+Static contract checking (see `prompt-contracts`) checks that the files *agree*; this gate handles the case files can't cover — the model disobeying an agreed contract at runtime. You need both: they fail differently.
 
 ## Use this when
 
@@ -19,19 +21,19 @@ Static contract checking (see `prompt-contracts`) guarantees the files *agree*; 
 
 ## Gate rules (each traceable to an incident)
 
-1. **The allowed set is derived, never listed locally.** Allowed = the agent's registry `publishes` ∪ skip forms (`*_SKIPPED`) ∪ the shared failure terminal (`PIPELINE_FAILED`). A locally maintained copy of this set is contract drift waiting to happen. The gate reads the *same* registry the bus derives from — either shape works (agents as a dict, or the canonical `registry-ssot` list of `{id, publishes}`) — so the gate and the router share one source of truth, not a gate-private copy.
-2. **Reject messages teach.** The rejection an agent receives contains the allowed vocabulary: "status `SUCCESS` never routes; this agent may emit `BA_COMPLETE`, `BA_BLOCKED`, `PIPELINE_FAILED`". A bare rejection produces the same wrong answer again; a teaching rejection converges in one retry. In production this single change turned a dead first run into a self-correcting one.
-3. **Cap the reject loop.** Reject + retry without a counter is an infinite loop wearing a safety vest. After N rejections (2–3), stop retrying and escalate: emit the shared failure event with the rejection history attached.
+1. **The allowed set is derived, never listed locally.** Allowed = the agent's registry `publishes` ∪ skip forms (any name ending in `_SKIPPED`, also an invented one; the suffix alone is rejected) ∪ the shared failure terminal (`PIPELINE_FAILED`). A locally maintained copy of this set is contract drift waiting to happen. The gate reads the *same* registry the bus derives from — either shape works (agents as a dict, or the canonical `registry-ssot` list of `{id, publishes}`) — so the gate and the router share one source of truth, not a gate-private copy.
+2. **Reject messages teach.** The rejection an agent receives contains the allowed vocabulary: "status `SUCCESS` REJECTED — not in this agent's registry vocabulary. This agent may emit: `BA_BLOCKED`, `BA_COMPLETE`, `PIPELINE_FAILED`, or a name ending in `_SKIPPED`". In our own use a bare rejection brought the same wrong answer again, and a teaching one converged in one retry (our observation, no published data).
+3. **Cap the reject loop — in your dispatcher.** The script checks one status per call and counts nothing; the cap is yours to build. Reject + retry without a counter is an infinite loop wearing a safety vest. After N rejections (2–3), stop retrying and escalate: emit the shared failure event with the rejection history attached.
 4. **Observers are exempt by name.** Agents whose `status` reports a delivery/ack outcome rather than a bus event (event-bus monitors, watchdogs) are outside the gate's premise. The exemption is a named list — implicit exemptions are unguarded surface.
-5. **Unknown agents fail open.** If the agent isn't in the registry, that's a registration problem, not a status problem; a different check owns it (see `registry-ssot`). Gates that grab jurisdiction beyond their premise block legitimate work and get disabled.
+5. **Unknown agents fail open.** If the agent isn't in the registry, that's a registration problem, not a status problem; a different check owns it (see `registry-ssot`). So a misspelt agent id passes too: the output says `UNKNOWN_AGENT`, not checked; log it. Gates that grab jurisdiction beyond their premise block legitimate work and get disabled.
 
 ## Run vs read
 
 | Resource | Action | Why |
 |---|---|---|
-| `scripts/status_gate.py` | **RUN** | The gate as a library + CLI: check one emitted status against a registry; exit 0 = routes, 2 = would never route. |
+| `scripts/status_gate.py` | **RUN** | The gate as a library + CLI: check one emitted status against a registry. Exit 0 = not rejected (allowed, or not checked: exempt, unknown agent, no status). Exit 2 = rejected **or** bad input: a rejection says `REJECTED`, bad input starts with `ERROR:` or `usage:`. Tell them apart before you blame the agent. |
 | `references/gate-design.md` | **READ** | Where to place the gate, message design, retry-cap escalation, warn→enforce rollout order. |
-| `examples/selftest.sh` | **RUN** | Proves allow/reject/exempt/fail-open paths on a shipped registry. |
+| `examples/selftest.sh` | **RUN** | Shows allow/reject/exempt/fail-open paths on a shipped registry. |
 
 ```bash
 python3 .../status_gate.py --registry registry.json --agent business_analyst --status BA_COMPLETE
@@ -39,7 +41,9 @@ python3 .../status_gate.py --registry registry.json --agent business_analyst --s
 python3 .../status_gate.py --registry registry.json --config gate-config.json --agent event_bus --status DELIVERED  # exempt observer
 ```
 
-The config file shares its vocabulary with `prompt-contracts` (`extra_allowed`, `allowed_suffixes`, `exempt`, registry paths) — one contract, two enforcement points.
+`ALLOWED` means the agent may publish this status. Whether anybody subscribes to it is not checked here; that is `registry-ssot`'s wiring check.
+
+Three config keys mean the same as in `prompt-contracts`: `extra_allowed`, `allowed_suffixes`, `exempt`. The files themselves differ (each script refuses the other's file), so keep these three keys equal by hand in both.
 
 ## Rollout order (warn → enforce)
 
@@ -52,14 +56,15 @@ The config file shares its vocabulary with `prompt-contracts` (`extra_allowed`, 
 
 - **Enforcing before aligning.** The gate amplifies whatever the prompts teach; align first (see rollout order).
 - **Bare rejections.** Without the allowed list in the message, the model retries the same invention; see rule 2.
-- **No retry cap.** The first production gate died exactly this way — guaranteed reject + automatic retry = a loop that burns quota until a human notices.
+- **No retry cap.** Our first gate died exactly this way — guaranteed reject + automatic retry = a loop that burns quota until a human notices.
 - **Gate-side vocabulary copies.** Deriving from the registry at load is the whole point; a hardcoded allowed-set drifts like any second copy of truth.
 - **Exempting by pattern.** "Skip anything that looks like an observer" is fail-open jurisdiction creep; exempt by explicit name.
 
 ## Verification checklist
 
 - [ ] `sh examples/selftest.sh` passes (allow / reject / skip-form / shared terminal / exempt observer / unknown agent).
-- [ ] A rejection message contains the agent's full allowed vocabulary.
+- [ ] A rejection message lists the names the agent may emit, and the allowed suffixes.
+- [ ] The dispatcher treats `ERROR:` with exit 2 as its own fault, not as a rejected status.
 - [ ] The dispatcher counts rejections per agent per run and escalates after the cap.
 - [ ] The gate reads `publishes` from the same registry file the bus derives routing from.
 - [ ] Warn-mode logs were reviewed before the enforce flip.

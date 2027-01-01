@@ -272,8 +272,8 @@ def score_event(event: dict[str, Any], event_index: int, rubric: dict[str, Any])
 
 
 def _judge_digest(events: list[dict[str, Any]], rubric: dict[str, Any]) -> dict[str, Any]:
-    """A SANITIZED digest to send a judge — never raw outputs, prompts, or secrets.
-    Only event shape and the sanitized `meta` labels the trace already carries."""
+    """The digest to send a judge: a few labels per scored event, not the outputs.
+    The `meta` values are copied as the trace holds them; nothing is checked or removed."""
     rows = []
     for i, e in enumerate(events, 1):
         if not scored(e, rubric):
@@ -281,7 +281,7 @@ def _judge_digest(events: list[dict[str, Any]], rubric: dict[str, Any]) -> dict[
         meta = get_meta(e)
         rows.append({
             "i": i, "agent": e.get("agent"), "status": e.get("status"),
-            # only enum-ish / boolean / numeric labels, no free text
+            # meant to be enum-ish / boolean / numeric labels; free text logged here is sent too
             "event": meta.get("event"), "confidence": meta.get("confidence"),
             "schema_valid": meta.get("schema_valid"), "alert": meta.get("alert"),
         })
@@ -290,13 +290,13 @@ def _judge_digest(events: list[dict[str, Any]], rubric: dict[str, Any]) -> dict[
 
 def llm_judge(events: list[dict[str, Any]], rubric: dict[str, Any],
               cmd: str | None = None) -> tuple:
-    """Content-quality judging seam.
+    """Judging seam: the judge sees run labels, not the outputs.
 
     Returns (verdict, why): the verdict, or None and why there is none.
 
     - `cmd is None`  -> (None, None) (the historical stub; structural-only CI).
-    - `cmd` given    -> shell out to an external judge CLI (a sanitized digest
-      prompt appended as the last arg), expect a JSON verdict, and **fail soft**:
+    - `cmd` given    -> shell out to an external judge CLI (a prompt with the
+      first 6,000 characters of the digest, appended as the last arg), expect a JSON verdict, and **fail soft**:
       any problem (missing binary, timeout, exit code other than 0, output that
       is not exactly one verdict object) gives None, never a fabricated score. The result is advisory and kept separate from the
       structural score — it never changes the structural exit code. Promoting a
@@ -454,8 +454,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--traces-dir", default=".context/traces", help="Directory containing per-trace JSONL files")
     parser.add_argument("--rubric", help="Optional JSON rubric config to merge over defaults")
     parser.add_argument("--min-score", type=S.option(SCORE), help="Override the rubric minimum passing score")
-    parser.add_argument("--judge", action="store_true", help="Call the LLM-as-judge seam; without --judge-cmd the stub returns None")
-    parser.add_argument("--judge-cmd", help="External judge CLI; a sanitized digest is appended as the last arg; JSON verdict on stdout; fails soft (advisory, never gates the structural score)")
+    parser.add_argument("--judge", action="store_true", help="Show the judge section; without --judge-cmd it reports the judge as unavailable")
+    parser.add_argument("--judge-cmd", help="External judge CLI; a digest of run labels (not the answers, first 6000 characters) is appended as the last arg; JSON verdict on stdout; fails soft (advisory, never gates the structural score)")
     parser.add_argument("--baseline", help="Compare against a saved baseline JSON; regressions fail the run")
     parser.add_argument("--save-baseline", help="Write this run's scores/flags to a baseline JSON (after comparison, if both given)")
     parser.add_argument("--max-drop", type=S.option(SCORE), default=0.0, help="Allowed score drop vs baseline before failing (default 0)")
