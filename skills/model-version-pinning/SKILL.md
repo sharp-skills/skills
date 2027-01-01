@@ -144,10 +144,11 @@ The checker reads the declaration, not the provider, so it needs no credentials 
 network — it belongs in CI beside the other structural gates. That also sets its limits:
 
 - It does not open the probe set. A path to a file that does not exist passes.
-- In `runtime` it reads only `version`: it must be there, hold a number and no known floating form, so `{}`, `"version": "latest"` and `">=2.1"` fail. `"2.x"` passes: the forms are a list. Whether that version is the one installed is not checked.
+- In `runtime` it judges only `version`: it must be there, hold a number and no known floating form, so `{}`, `"version": "latest"` and `">=2.1"` fail. `"2.x"` passes: the forms are a list. `client`, if given, must be text and is not judged; any other key in `runtime` is bad input. Whether that version is the one installed is not checked.
 - It believes `resolved`. A value typed by hand, or an alias repeated by the provider, passes.
 - Floating names are found by a short list of known forms: the word `latest`, `newest`, `stable`
-  or `dev` as the last part of `model` (`vendor-large-latest`, `model:stable`), or one of the signs
+  or `dev`, in any letter case, as the last run of letters and digits in `model`
+  (`vendor-large-latest`, `model:stable`, also with a space or a dot after it), or one of the signs
   `*`, `^`, `~`, `>=`, `<=` anywhere in it. Another spelling passes. An exact name that only
   contains such a word, such as `stable-diffusion-…@abc123`, is not flagged.
 

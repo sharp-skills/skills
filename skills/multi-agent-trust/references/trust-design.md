@@ -38,9 +38,12 @@ The checker's `PRIVILEGED` set holds six names: `escalate_scope`,
 `disable_safety`, `override_policy`, `delete_data`, `send_external`,
 `change_credentials`. The rest of the list above (grant a capability, skip a check,
 change the run mode, deploy, publish, move money, 2FA) is for you to add, in the
-words your messages use; letter case, `-` and spaces do not matter. Ordinary asks
+words your messages use. Ordinary asks
 go into `NORMAL`. Below tier 1 an ask that is in neither set is reported as
-unknown, so a missing name shows up as a violation, not as a pass.
+unknown, so a missing name shows up as a violation, not as a pass. Channels, labels
+and normal asks must match letter for letter; only a privileged ask is also
+recognised in another letter case or with other separators, and it is a violation
+either way.
 
 Everything else (read this, summarize that, propose a plan) is a normal ask any
 tier may make — normal asks still pass through `tool-call-validator` and the

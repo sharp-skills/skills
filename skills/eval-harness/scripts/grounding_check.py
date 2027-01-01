@@ -16,7 +16,7 @@ Checks per claim:
      to a source that isn't there is a fabricated reference (a common and
      convincing hallucination shape).
   3. SUPPORTED — enough of the claim's words (--min-support) appear in the cited
-     source(s). Only Latin letters and digits are read; words under 3 characters
+     source(s). Only ASCII letters (a-z) and digits are read; words under 3 characters
      (12, Q2) are skipped, and a claim with no other words passes. Citing a real but irrelevant source ("cited [3], which is about
      something else") fails here. This is a lexical-overlap heuristic, not
      entailment — it catches the obvious mis-cite, not subtle misreading.
@@ -108,7 +108,7 @@ def main() -> int:
     ap.add_argument("--output", required=True, help="agent output with claims JSON")
     ap.add_argument("--context", required=True, help="provided source context JSON")
     ap.add_argument("--min-support", type=S.option(SUPPORT), default=0.5,
-                    help="min fraction of a claim's words found in cited sources (Latin letters and digits only, 3+ characters; default 0.5)")
+                    help="min fraction of a claim's words found in cited sources (ASCII letters a-z and digits only, 3+ characters; default 0.5)")
     ap.add_argument("--entailment-cmd",
                     help="external verifier CLI run on claims that passed the other checks (claim+source appended as last arg); "
                          "JSON verdict on stdout; fails soft; advisory (never changes the exit code)")
@@ -172,7 +172,7 @@ def main() -> int:
         return 1
     print(f"✅ No claim failed: each cites a source in the context, and none shares under "
           f"{args.min_support:.0%} of its compared words with it. Not checked: meaning, words under "
-          f"3 characters (12, Q2), alphabets other than Latin.")
+          f"3 characters (12, Q2), letters other than ASCII a-z (accented ones too).")
     return 0
 
 

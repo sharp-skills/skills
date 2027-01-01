@@ -117,7 +117,7 @@ def gate(agents: dict, agent_id: str, status: str | None, cfg: dict | None = Non
     if status in allowed:
         return Verdict(True, "ALLOWED", allowed)
     for sfx in cfg["allowed_suffixes"]:
-        if status.endswith(sfx):
+        if status.endswith(sfx) and len(status) > len(sfx):     # the suffix alone names nothing
             return Verdict(True, "ALLOWED", allowed, (sfx,))
     return Verdict(False, "REJECTED", allowed, tuple(cfg["allowed_suffixes"]))
 

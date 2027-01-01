@@ -29,6 +29,7 @@ passes), does not compare `runtime` with what is installed, and calls no model.
 
 import argparse
 import re
+import unicodedata
 
 import strict_read as S
 
@@ -37,14 +38,14 @@ import strict_read as S
 COMPONENT = S.record(
     {"id": S.line, "model": S.line, "resolved": S.line},
     {"probe_set": S.path_glob, "upgrade": S.line, "compare": S.line, "pinned_at": S.line,
-     "runtime": S.nullable(S.record(optional={"client": S.line, "version": S.line}, open=True)),
+     "runtime": S.nullable(S.record(optional={"client": S.line, "version": S.line})),
      "_why": S.document, "_fails_because": S.document})
 # An empty manifest would pass every check while pinning nothing.
 MANIFEST = S.record({"components": S.list_of(COMPONENT, 1)}, {"_note": S.document})
 
 # Marks of an identifier that resolves at call time rather than at pin time. A list of known forms:
-# another spelling passes. A word counts only as the last part of the name (vendor-large-latest,
-# model:stable), so an exact name that merely contains it (stable-diffusion-3.5-large@abc123) is
+# another spelling passes. A word counts only as the last run of letters and digits in the name
+# (vendor-large-latest, model:stable, also with a space or a dot after it), so an exact name that merely contains it (stable-diffusion-3.5-large@abc123) is
 # not flagged; a sign counts anywhere.
 FLOATING_WORDS = ("latest", "newest", "stable", "dev")
 FLOATING_SIGNS = ("*", "^", "~", ">=", "<=")
@@ -60,10 +61,10 @@ TRAJECTORY_COMPARE = {"trajectory", "trajectory+score"}
 
 def floating_marker(identifier):
     """Return the floating marker found in an identifier, or None."""
-    low = identifier.lower()
-    last = re.split(r"[-_:/.@ ]", low)[-1]
-    if last in FLOATING_WORDS:
-        return last
+    low = unicodedata.normalize("NFKC", identifier).casefold()
+    parts = re.findall(r"[^\W_]+", low)      # runs of letters and digits: what stands around or between them
+    if parts and parts[-1] in FLOATING_WORDS:   # (space, dot, underscore, any other sign) cannot hide a word
+        return parts[-1]
     for marker in FLOATING_SIGNS:
         if marker in low:
             return marker

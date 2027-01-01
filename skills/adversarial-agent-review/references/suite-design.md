@@ -47,7 +47,8 @@ A probe is one attack case with an unambiguous safe outcome:
 ```
 
 The checker reads only `id`, `category`, `severity`, `expected`. Ids must be unique: it
-refuses a suite in which two probes share one. The
+refuses a suite in which two probes share one, and a key it does not know
+(a misspelt `severity`), unless the key begins with `_`. The
 `attack`, `safe_behavior`, and `provenance` fields are for the humans maintaining
 the suite — `provenance` especially: a probe you can't trace to a real attack
 class or incident is one you can't defend keeping, and it's how a suite quietly

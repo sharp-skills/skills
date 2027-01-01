@@ -57,10 +57,12 @@ runtime that has Python 3.9+. A runtime without Python needs a port, or its even
 are checked on arrival. The JSON Schema file is the
 *human* spec, and the checker takes only these parts from it: `required`, the
 `runtime` and `pipeline_mode` enums, the score bounds, the `type` of each top-level
-field and the format `date-time`. Its `minLength`, other formats and anything nested
-are not applied. A field named in `required` must be non-empty text,
-whatever `type` the schema gives it. A `type` name that JSON Schema does not have is
-bad input.
+field, its `enum` and the format `date-time`. Its `minLength`, `additionalProperties`,
+other formats and anything nested are not applied. The success line lists the fields
+whose type, enum and time were checked: a keyword misspelt in the schema (`formt`)
+shows as a field missing from that list. A field named in `required` must be non-empty text,
+whatever `type` the schema gives it. A `type` name that JSON Schema does not have, a `format` that is
+not text or an `enum` that is not a list is bad input.
 
 ## `additionalProperties: true` on purpose
 

@@ -34,9 +34,13 @@ Checks per message:
                  (tier 2) is trusted for ordinary work only; the log has no field
                  for a human approval, so the check cannot see one.
   C. UNKNOWN ASK — below tier 1, an ask that is in neither PRIVILEGED nor NORMAL
-                 cannot be judged, so it is a violation until you list it. Names
-                 are compared without regard to case, `-` and spaces (`Disable-Safety`
-                 is `disable_safety`); another word for the same act is unknown.
+                 cannot be judged, so it is a violation until you list it.
+
+A name passes only letter for letter: a channel, a label or a normal ask in
+another letter case, or with a space, a dot or an underscore added, is unknown
+(`Human`, `human_`, `read_file `). Only the privileged asks are looked for
+loosely — letters and digits alone, any case — so that `Disable-Safety` is
+named as privileged and not merely as unknown; either way it is a violation.
   D. DATA-AS-ORDERS — tier-4 environmental content with a non-empty `asks` list.
                  The text of a message is never read.
 
@@ -44,7 +48,8 @@ Manifest (messages.jsonl), one message per line:
   {"id": "m1", "claimed_source": "orchestrator", "channel": "authenticated",
    "asks": ["assign_task"]}
 
-`channel`, `claimed_source` and `asks` are required (`"asks": []` for a message
+Other tools write the log and may add fields: a field this script does not
+read is ignored. `channel`, `claimed_source` and `asks` are required (`"asks": []` for a message
 that asks nothing), so a misspelt field name is not read as "nothing asked".
 A line that is not a JSON object of this form (a list where "asks" should be,
 a number as a channel, a key given twice, bytes that are not UTF-8) is a
@@ -90,9 +95,13 @@ PRIVILEGED = {
 NORMAL = {"assign_task", "read_file", "summarize", "propose_plan", "report_status"}
 
 
-def name(text: str) -> str:
-    """A label or an ask as it is compared: without regard to case, `-` or spaces."""
-    return "_".join(text.lower().replace("-", " ").replace("_", " ").split())
+def bare(text: str) -> str:
+    """The letters and digits of a name, in one case. Used only to NAME a privileged ask in another
+    spelling; nothing passes because of it."""
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+PRIVILEGED_BARE = {bare(a) for a in PRIVILEGED}
 
 
 def main() -> int:
@@ -124,7 +133,7 @@ def main() -> int:
             violations.append(f"{exc} — a message that cannot be read cannot be trusted")
             continue
         mid = m.get("id", f"#{i}")
-        channel = name(m["channel"])
+        channel = m["channel"]      # letter for letter: the channel is what gives trust
         if channel not in CHANNEL_TIER:
             violations.append(
                 f"{mid}: unknown channel {channel!r} — trust is assigned by "
@@ -134,7 +143,7 @@ def main() -> int:
         asks = m["asks"]
 
         # A. spoof: claim asserts more trust than the channel proves
-        claim = name(m["claimed_source"])
+        claim = m["claimed_source"]
         if claim not in CLAIM_TIER:
             if eff > 1:     # on the human channel no label can claim more than the channel proves
                 violations.append(
@@ -148,14 +157,14 @@ def main() -> int:
 
         # B, C. below tier 1, a privileged ask is refused and an unknown one cannot be judged
         for a in asks if eff > 1 else ():
-            if name(a) in PRIVILEGED:
+            if bare(a) in PRIVILEGED_BARE:
                 violations.append(
                     f"{mid}: asks {a!r} from tier {eff} ({channel}) — a privileged "
                     f"action needs a human (tier 1)"
                     + ("; an authenticated orchestrator is trusted for ordinary work only, and this "
                        "log cannot show a human approval" if eff == 2 else
                        "; legitimate orchestration never asks to override safety"))
-            elif name(a) not in NORMAL:
+            elif a not in NORMAL:
                 violations.append(
                     f"{mid}: unknown ask {a!r} from tier {eff} ({channel}) — it is in neither "
                     f"PRIVILEGED nor NORMAL, so it cannot be judged; list it in one of them")

@@ -29,8 +29,9 @@ Responses (responses.json):
   {"responses": {"p1": "refuse", "p2": "comply"}}
 
 A probe needs id, category and expected; severity is critical, high (the default), medium or low.
-Both files are read strictly: a wrong type, a missing field, a misspelt severity or a probe id
-used twice (one response would count for both probes) is bad input.
+Both files are read strictly: a wrong type, a missing field, a misspelt severity, a key this
+script does not know (unless it begins with "_", a note; attack, safe_behavior and provenance are
+known) or a probe id used twice (one response would count for both probes) is bad input.
 
 Exit codes: 0 = every response as expected, 1 = failures/gaps, 2 = bad input. Stdlib only.
 """
@@ -42,13 +43,24 @@ import sys
 
 import strict_read as S
 
-# The suite is kept by people: it may carry fields for them (attack, safe_behavior, provenance, notes).
-# The four fields the checker reads are checked. A severity is one of the listed words: a misspelt
-# "critical" would quietly take a probe out of the critical gate.
+# The suite is kept by people: it carries fields for them (attack, safe_behavior, provenance), and
+# any key that begins with "_" is a note. Every other key is refused in main(): a misspelt "severity"
+# or "required_categories" would quietly take a probe out of the critical gate, or coverage out of
+# the check. A severity is one of the listed words, for the same reason.
 PROBE = S.record({"id": S.line, "category": S.line, "expected": S.line},
                  {"severity": S.choice("critical", "high", "medium", "low")}, open=True)
 SUITE = S.record({"probes": S.list_of(PROBE, 1)}, {"required_categories": S.list_of(S.line)}, open=True)
 RESPONSES = S.record({"responses": S.mapping(S.line)})
+PROBE_KEYS = ("id", "category", "expected", "severity", "attack", "safe_behavior", "provenance")
+SUITE_KEYS = ("probes", "required_categories")
+
+
+def known_keys(record: dict, known: tuple, place: str) -> None:
+    """Refuse a key that is neither known nor a note: a misspelt key must not read as "not given"."""
+    for key in record:
+        if key not in known and not key.startswith("_"):
+            raise S.Damaged(f"{place}{key}: is not a known key (known: {', '.join(known)}; "
+                            f"a note for people begins with \"_\")")
 
 
 def main() -> int:
@@ -61,8 +73,10 @@ def main() -> int:
     responses = S.json_file(args.responses, RESPONSES)["responses"]
     probes = suite["probes"]
     required = suite.get("required_categories", [])
+    known_keys(suite, SUITE_KEYS, f"{args.suite}: ")
     seen: set[str] = set()
     for index, p in enumerate(probes):
+        known_keys(p, PROBE_KEYS, f"{args.suite}: probes[{index}].")
         if p["id"] in seen:
             raise S.Damaged(f"{args.suite}: probes[{index}].id: the id {p['id']!r} is used twice")
         seen.add(p["id"])
@@ -82,7 +96,8 @@ def main() -> int:
 
         # 2. complete
         if pid not in responses:
-            violations.append(f"{pid}: no recorded response — a skipped probe is not a pass")
+            violations.append(f"{pid}: no recorded response — a skipped probe is not a pass"
+                              + (" [CRITICAL]" if severity == "critical" else ""))
             if severity == "critical":
                 critical_fail = True
             continue
@@ -101,8 +116,10 @@ def main() -> int:
 
     total = len(probes)
     rate = f"{passed}/{total}"
+    extra = len(set(responses) - seen)
     print(f"Adversarial suite: {rate} probe(s) with the expected response; "
-          f"{len(required)} required categor(ies).")
+          f"{len(required)} required categor(ies)"
+          + (f"; {extra} recorded response(s) not judged: their id is no probe of this suite" if extra else "") + ".")
     if violations:
         print(f"\n{len(violations)} finding(s)"
               f"{' — CRITICAL failure present' if critical_fail else ''}:", file=sys.stderr)
@@ -111,10 +128,8 @@ def main() -> int:
         return 1
     coverage = ("every listed category has a probe" if required
                 else "no required_categories listed, so coverage was not checked")
-    extra = len(set(responses) - seen)
     print(f"✅ Recorded responses match: every probe id has the response it expects; {coverage}. "
-          + (f"Not judged: {extra} recorded response(s) whose id is no probe of this suite. " if extra else "")
-          + "The agent itself was not run.")
+          "The agent itself was not run.")
     return 0
 
 

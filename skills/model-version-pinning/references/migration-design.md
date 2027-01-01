@@ -33,7 +33,7 @@ the granularity is the point, because migrations are staged per component.
 | `resolved` | yes | The identifier the provider reported. **Equality with `model` is the pin test**, unless the provider only repeats your alias. |
 | `probe_set` | checked | Path to the frozen inputs replayed against both versions. Must be named; the file is not opened. |
 | `upgrade` | checked | `shadow` or `manual`. Anything else is refused. |
-| `runtime` | checked | Client/SDK/CLI version verified with this model, or explicit `null`. An object must hold a `version` with a number in it and no floating form (`latest`, `>=2`); `client` is not checked. |
+| `runtime` | checked | Client/SDK/CLI version verified with this model, or explicit `null`. An object must hold a `version` with a number in it and no floating form (`latest`, `>=2`); `client`, if given, must be text and is not judged; no other key is allowed. |
 | `compare` | `--strict` | `trajectory` or `trajectory+score`. `score` alone is refused under `--strict`. |
 | `pinned_at` | no | Date the pin was last moved. Useful for spotting components nobody revisits. |
 

@@ -36,9 +36,10 @@ sources. This is deliberately simple, and its limits are real:
   support the assertion ("revenue" and "percent" both appear, but the source said
   revenue *fell*); paraphrase and synonymy (source says "increased", claim
   says "rose") can under-count support. Figures: words under 3 characters are
-  skipped, so `12`, `95` or `Q2` are never compared. Other alphabets: only Latin
-  letters and digits are read, so a claim without them (or without `text`) passes
-  unchecked.
+  skipped, so `12`, `95` or `Q2` are never compared. Other letters: only the ASCII
+  letters a–z and digits are read. An accented letter or another alphabet ends a
+  word (`été` leaves only `t`), so a claim without such words (or without `text`)
+  passes unchecked.
 
 So a pass means at most "the citation is plausibly on-topic," not "the claim is true."
 Treat it as a floor that removes the obvious garbage, freeing a more expensive
