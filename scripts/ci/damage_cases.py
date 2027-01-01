@@ -9,9 +9,11 @@ there is no call it cannot see. For every case it runs:
      must be the declared ones (a file read but not declared, or declared but not read, is red);
   2. by value: every value in every declared JSON, JSON-lines or CSV input is replaced in turn by
      values of the wrong kind (another type, out of range, infinity, a control character, a missing
-     or an unknown key). Only replacements that the declared shape refuses are kept, one of each
-     kind of refusal per place, and each must give the refusal the case declares: exit 2 and the
-     reader's message by default, or `refused` in the case (exit 1, a warning, a note);
+     or an unknown key; in a CSV file each cell by odd texts, and the rows by structure). Only
+     replacements that the declared shape refuses are kept, one of each kind of refusal per place,
+     and each must give the refusal the case declares: exit 2 and the reader's message by default,
+     or `refused` in the case (exit 1, a warning, a note). Every declared input of every case is
+     damaged on its own, also when two inputs have the same content;
   3. by bytes: cut, emptied, not UTF-8, random bytes, deep nesting, a number too long. If the reader
      and the declared shape refuse the result, the same refusal is required; if they accept it, the
      script must still not crash.
@@ -33,9 +35,11 @@ Exit 0 = clean and fully covered, 1 = failures, 2 = something is not tested or n
 """
 import argparse
 import ast
+import csv
 import fnmatch
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import random
@@ -51,6 +55,7 @@ KINDS = ("no-case", "decodes")
 SHARED = {"strict_read.py": "scripts", "ask_helper.py": "scripts", "run_cases.py": "examples", "selftest.sh": "examples"}
 DECODERS = {("json", "load"), ("json", "loads"), ("json", "JSONDecoder"), ("csv", "reader"), ("csv", "DictReader")}
 INFINITY = "\u0001infinity\u0001"
+CELLS = ["", " ", "x", "0", "-1", "1.5", "99999999999", "2026-13-45", "not run yet"]      # odd texts for a CSV cell
 ODD = [None, True, 0, -1, 1.5, 10 ** 30, "", "x", "a\u0000b", "a\nb", "\ud800", "(", "/x/../y", [], {}, [None],
        {"": None}, INFINITY]
 
@@ -207,6 +212,28 @@ def csv_damage(text):
             ("a line break inside a cell", "\n".join(lines[:last] + ['"a\nb",' + lines[last]] + lines[last + 1:]))]
 
 
+def csv_cells(text, refuses):
+    """The file with one cell of one row replaced, for every cell and every odd text that the declared
+    table refuses there: [(label, text, message)], one for each different refusal."""
+    try:
+        rows = list(csv.reader(io.StringIO(text, newline=""), strict=True))
+    except csv.Error:
+        return []
+    kinds = {}
+    for r in range(1, len(rows)):
+        for c in range(len(rows[r])):
+            saved = rows[r][c]
+            for value in CELLS:
+                rows[r][c] = value
+                out = io.StringIO(newline="")
+                csv.writer(out, lineterminator="\n").writerows(rows)
+                message = refuses(out.getvalue())
+                if message:
+                    kinds.setdefault(message, ("row %d, cell %d = %r" % (r, c + 1, value), out.getvalue(), message))
+            rows[r][c] = saved
+    return list(kinds.values())
+
+
 def by_bytes(raw, rnd):
     kind = rnd.choice(["empty", "cut", "not utf-8", "random bytes", "deep nesting", "bare value", "huge number", "a key twice"])
     if kind == "empty":
@@ -346,7 +373,7 @@ class Skill:
     def jobs(self):
         """Everything to run for this skill: (problems, [job, ...]); a job is the arguments of damaged()."""
         self.cases_by = {c["name"]: c for c in self.cases}
-        problems, jobs, seen = [], [], set()
+        problems, jobs = [], []
         rnd = random.Random("%s/%s" % (self.seed, self.name))
         for name, case in self.cases_by.items():
             bad, inputs = self.baseline(name)
@@ -362,25 +389,22 @@ class Skill:
                     problems.append("skills/%s, case %r: %s %s" % (self.name, name, target, wrong.lstrip("!") if wrong.startswith("!")
                                     else "is refused by the shape the case declares for it: " + wrong))
                     continue
-                key = (case["script"], spec.get("shape"), form, json.dumps(spec.get("refused")), hashlib.sha256(raw).hexdigest())
-                if key not in seen:             # the same content, shape and declared refusal: damaged by value once
-                    seen.add(key)
-                    text, made = raw.decode("utf-8"), []
-                    if form == "json":
-                        made = by_value(text, refuses, self.shape_of(case, spec), rnd)
-                    elif form in ("jsonl", "jsonl#"):
-                        lines, kinds = text.split("\n"), {}
-                        for i, part in enumerate(lines):
-                            if form == "jsonl#" and part.lstrip().startswith("#"):
-                                continue
-                            for label, body, message in by_value(part, lambda b: self.refuses(case, dict(spec, form="json"), b.encode()),
-                                                                 self.shape_of(case, spec), rnd) if part.strip() else []:
-                                whole = "\n".join(lines[:i] + [body] + lines[i + 1:])
-                                kinds.setdefault(re.sub(r"\d+", "#", message), ("line %d: %s" % (i + 1, label), whole, refuses(whole)))
-                        made = list(kinds.values())
-                    elif form == "csv":
-                        made = [(label, body, refuses(body)) for label, body in csv_damage(text)]
-                    jobs += [(name, target, spec, label, body.encode(), message) for label, body, message in made]
+                text, made = raw.decode("utf-8"), []
+                if form == "json":
+                    made = by_value(text, refuses, self.shape_of(case, spec), rnd)
+                elif form in ("jsonl", "jsonl#"):
+                    lines, kinds = text.split("\n"), {}
+                    for i, part in enumerate(lines):
+                        if form == "jsonl#" and part.lstrip().startswith("#"):
+                            continue
+                        for label, body, message in by_value(part, lambda b: self.refuses(case, dict(spec, form="json"), b.encode()),
+                                                             self.shape_of(case, spec), rnd) if part.strip() else []:
+                            whole = "\n".join(lines[:i] + [body] + lines[i + 1:])
+                            kinds.setdefault(re.sub(r"\d+", "#", message), ("line %d: %s" % (i + 1, label), whole, refuses(whole)))
+                    made = list(kinds.values())
+                elif form == "csv":
+                    made = [(label, body, refuses(body)) for label, body in csv_damage(text)] + csv_cells(text, refuses)
+                jobs += [(name, target, spec, label, body.encode(), message) for label, body, message in made]
                 for _ in range(self.rounds):
                     label, data = by_bytes(raw, rnd)
                     jobs.append((name, target, spec, label, data, refuses(data)))

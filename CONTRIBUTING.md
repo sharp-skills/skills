@@ -36,7 +36,9 @@ Scripts are checked like any other code. Every pull request, and every push to `
   A file of these kinds that the scan skipped fails the check, and so does a file of a kind it does not know.
 - `python3 scripts/ci/damage_cases.py` runs every call listed in a skill's `examples/cases.json` and damages its
   inputs one at a time: by bytes (cut, emptied, not UTF-8, over-deep nesting) and by value (each value replaced by
-  one of the wrong type, out of range, infinite, with a control character; a key dropped or added). What fails the
+  one of the wrong type, out of range, infinite, with a control character; a key dropped or added; in a CSV file each
+  cell replaced by odd text, where the file is declared as a `table` with a row shape). Every declared input of
+  every case is damaged on its own, also when two inputs have the same content. What fails the
   check: a crash, a hang, and a damaged input that is not refused the way the case declares (exit 2 and the
   reader's message, unless the case says otherwise).
 

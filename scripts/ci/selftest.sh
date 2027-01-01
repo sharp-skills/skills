@@ -184,6 +184,46 @@ if [ "$MODE" != semgrep ]; then
   edit "$R/skills/demo/scripts/reader.py" 'doc = S.json_file(sys.argv[1], DOC)' 'doc = S.json_file(sys.argv[1], S.record({"bad": S.anything}, open=True))'
   want 1 "where a refusal (exit 2) is declared .*data/good.json" "... is damaged where it lies" damage "$R"
 
+  R=$T/shown; skill "$R"
+  printf 'Run `python3 scripts/reader.py examples/good.json` and read the result.\n' >"$R/skills/demo/SKILL.md"
+  edit "$R/skills/demo/examples/cases.json" ']}' '], "shown": {"in": ["SKILL.md"]}}'
+  want 0 "PASS  shown in SKILL.md: scripts/reader.py examples/good.json" "a command shown in the skill's text is run by its self-test" sh "$R/skills/demo/examples/selftest.sh"
+  want 0 "0 distinct failures, 0 gaps" "... and the damage check takes the same cases file" damage "$R"
+  edit "$R/skills/demo/SKILL.md" 'examples/good.json' 'examples/gone.json'
+  want 1 "FAIL  shown in SKILL.md" "... and one that no longer runs is found" sh "$R/skills/demo/examples/selftest.sh"
+  edit "$R/skills/demo/SKILL.md" 'scripts/reader.py examples/gone.json' 'scripts/reader.py'
+  want 1 "show no script command" "... and so is a text that shows no command at all" sh "$R/skills/demo/examples/selftest.sh"
+
+  R=$T/links; skill "$R"
+  edit "$R/skills/demo/examples/cases.json" '"args": ["bad.json"], "exit": 1,' '"args": ["link.json"], "exit": 1,'
+  edit "$R/skills/demo/examples/cases.json" '"files": {"bad.json": {' '"files": {"link.json": {"link_to": "bad.json"}, "bad.json": {'
+  want 0 "SELFTEST OK" "a case may lay a link to a file" sh "$R/skills/demo/examples/selftest.sh"
+  edit "$R/skills/demo/examples/cases.json" '"link_to": "bad.json"' '"link_to": "../../../../../outside.json"'
+  want 1 "would lie outside the temporary folder" "... but not one that leads out of the temporary folder" sh "$R/skills/demo/examples/selftest.sh"
+  edit "$R/skills/demo/examples/cases.json" '"link.json": {"link_to": "../../../../../outside.json"}' '"link.json": {"pipe": true}'
+  edit "$R/skills/demo/examples/cases.json" '"args": ["link.json"], "exit": 1,' '"args": ["link.json"], "exit": 1, "seconds": 2,'
+  want 1 "no answer in time" "a pipe laid by a case is a pipe: a script that opens it gets no answer" sh "$R/skills/demo/examples/selftest.sh"
+
+  R=$T/twins; skill "$R"
+  edit "$R/skills/demo/examples/cases.json" '"args": ["good.json"]' '"args": ["good.json", "twin.json"]'
+  edit "$R/skills/demo/examples/cases.json" '"files": {"good.json": {' '"files": {"twin.json": {"form": "json", "shape": "DOC", "text": "{\"bad\": false, \"limit\": 3, \"note\": \"fine\"}\n"}, "good.json": {'
+  edit "$R/skills/demo/scripts/reader.py" '    return 1 if' '    S.json_file(sys.argv[2], DOC) if len(sys.argv) > 2 else None
+    return 1 if'
+  want 0 "0 distinct failures, 0 gaps" "two declared inputs with the same content, both read strictly" damage "$R"
+  edit "$R/skills/demo/scripts/reader.py" 'S.json_file(sys.argv[2], DOC) if' 'S.json_file(sys.argv[2], S.record(open=True)) if'
+  want 1 "where a refusal (exit 2) is declared .* in twin.json" "... and the one that is read loosely is found, though its twin is read strictly" damage "$R"
+
+  R=$T/cells; skill "$R"
+  edit "$R/skills/demo/examples/cases.json" '"args": ["good.json"]' '"args": ["good.json", "log.csv"]'
+  edit "$R/skills/demo/examples/cases.json" '"files": {"good.json": {' '"files": {"log.csv": {"form": "csv", "shape": "LOG", "text": "date,query,count\n2026-12-28,amber,1\n"}, "good.json": {'
+  edit "$R/skills/demo/scripts/reader.py" 'DOC = ' 'LOG = S.table(("date", "query", "count"), S.record({"date": S.line, "query": S.line, "count": S.choice("0", "1")}))
+DOC = '
+  edit "$R/skills/demo/scripts/reader.py" '    return 1 if' '    S.csv_file(sys.argv[2], LOG) if len(sys.argv) > 2 else None
+    return 1 if'
+  want 0 "0 distinct failures, 0 gaps" "a CSV input whose rows are read by the declared table" damage "$R"
+  edit "$R/skills/demo/scripts/reader.py" 'S.csv_file(sys.argv[2], LOG) if' 'S.csv_file(sys.argv[2], LOG.columns) if'
+  want 1 "where a refusal (exit 2) is declared .*row 1, cell" "... and a script that no longer checks a cell is found" damage "$R"
+
   R=$T/refused; skill "$R"
   edit "$R/skills/demo/examples/cases.json" '"shape": "DOC"' '"shape": "DOC", "refused": {"exit": 0, "out": "WARNING: "}'
   want 1 "exit 2 where a refusal (exit 0) is declared" "a declared fail-open refusal that the script does not give" damage "$R"
