@@ -1,7 +1,7 @@
 name: Code safety
 
 # Two checks of the code that ships inside skills: known dangerous patterns (Semgrep) and damaged input
-# (scripts/ci/fuzz_skills.py). Each check first proves on planted faults that it can go red
+# (scripts/ci/damage_cases.py). Each check first proves on planted faults that it can go red
 # (scripts/ci/selftest.sh). Runs on every pull request, whatever branch it targets, and on main.
 # Weekly as well, because Semgrep's rules are updated without a change here.
 on:
@@ -48,12 +48,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: The check checks itself (an untested script, a silent pass and a lost input must go red)
-        run: sh scripts/ci/selftest.sh fuzz
+      - name: The shared reader and helper rules (what is read, what is refused)
+        run: python3 scripts/shared/test_shared.py
+      - name: The check checks itself (an untested script, a wrong value taken as good and an undeclared input must go red)
+        run: sh scripts/ci/selftest.sh damage
       - name: Fixed seed, the same on every run
-        run: python3 scripts/ci/fuzz_skills.py --seed 1
+        run: python3 scripts/ci/damage_cases.py --seed 1
       - name: New seed every week
         if: github.event_name == 'schedule'
         env:
           SEED: ${{ github.run_number }}
-        run: python3 scripts/ci/fuzz_skills.py --seed "$SEED" --rounds 40
+        run: python3 scripts/ci/damage_cases.py --seed "$SEED" --rounds 12
