@@ -2,17 +2,22 @@
 """
 Render a multi-agent trace as a human-readable timeline.
 
-Requires Python 3.8+. No third-party dependencies.
+Requires Python 3.9+. No third-party dependencies.
 
 Usage:
-  python scripts/trace_view.py <trace_id>
-  python scripts/trace_view.py --latest
-  python scripts/trace_view.py --list
-  python scripts/trace_view.py [options]
+  python3 scripts/trace_view.py <trace_id>
+  python3 scripts/trace_view.py --latest
+  python3 scripts/trace_view.py --list
+  python3 scripts/trace_view.py [options]
 
 Reads JSONL files from .context/traces/ by default. Override with:
   --traces-dir <path>
-  TRACES_DIR=<path> python scripts/trace_view.py ...
+  TRACES_DIR=<path> python3 scripts/trace_view.py ...
+A folder named in either way must exist: another one is never read in its place.
+
+The summary counts events (lines), adds up the token fields of every event, and
+counts as errors the events of kind "error", with status "error" or with error
+text. It shows lines in file order and gives one token total for the run.
 
 Exit codes: 0 = rendered or listed; 1 = any error (no such trace or directory,
 an empty trace). A line that is not a readable event (cut off, not JSON, not
@@ -75,8 +80,9 @@ def find_traces_dir(override: str | None = None) -> Path:
     env = os.environ.get("TRACES_DIR")
     if env:
         p = Path(env).expanduser()
-        if p.exists():
-            return p
+        if not p.exists():
+            sys.exit(f"error: traces directory not found (TRACES_DIR): {p}")
+        return p
 
     # Walk upward from cwd looking for .context/traces/
     for parent in [Path.cwd()] + list(Path.cwd().parents):
@@ -175,7 +181,7 @@ def cmd_render(trace_id: str, traces_dir: Path, verbose: bool = False) -> int:
     # --- Timeline ---
     agents_seen: set[str] = set()
     tools_seen: set[str] = set()
-    total_in = total_out = step_count = 0
+    total_in = total_out = 0
     errors: list[dict] = []
 
     for e in events:
@@ -195,10 +201,8 @@ def cmd_render(trace_id: str, traces_dir: Path, verbose: bool = False) -> int:
             tools_seen.add(tool)
         total_in  += in_t
         total_out += out_t
-        if kind == "error" or error:
+        if kind == "error" or status == "error" or error:
             errors.append(e)
-        if kind not in ("trace_start",):
-            step_count += 1
 
         ts_display = ts_raw[11:19] if len(ts_raw) >= 19 else ts_raw
         icon  = STATUS_ICON.get(status, "·")
@@ -219,7 +223,7 @@ def cmd_render(trace_id: str, traces_dir: Path, verbose: bool = False) -> int:
 
     # --- Summary ---
     print()
-    print(f"  ── {step_count} steps  ·  {len(agents_seen)} agents  "
+    print(f"  ── {len(events)} event{'s' if len(events) != 1 else ''}  ·  {len(agents_seen)} agents  "
           f"·  {total_in:,}↑ {total_out:,}↓ tokens  "
           f"·  {len(errors)} error{'s' if len(errors) != 1 else ''}")
 
@@ -231,7 +235,7 @@ def cmd_render(trace_id: str, traces_dir: Path, verbose: bool = False) -> int:
         print("  Errors:")
         for e in errors:
             ts_display = (e.get("ts") or "")[11:19]
-            print(f"    [{ts_display}] {e.get('agent', '?')}: {e.get('error', '(no message)')}")
+            print(f"    [{ts_display}] {e.get('agent') or '?'}: {e.get('error') or '(no error text)'}")
 
     print()
     return 0
@@ -267,7 +271,8 @@ def main() -> int:
         "--traces-dir",
         metavar="DIR",
         help=f"Path to traces directory (default: {DEFAULT_TRACES_SUBPATH}, "
-             "searched upward from cwd). Also settable via TRACES_DIR env var.",
+             "searched upward from cwd). Also settable via TRACES_DIR env var. "
+             "The folder must exist.",
     )
     parser.add_argument(
         "--verbose", "-v",

@@ -1,25 +1,34 @@
 #!/usr/bin/env python3
-"""Extract typed signals from free-form model output — and flag ambiguity instead
-of silently guessing.
+"""Read typed signals from free-form model output, and say `ambiguous` wherever
+the text leaves room for doubt.
 
-Sometimes you can't get JSON: the producer is a model that answers in prose, or
-a component you don't control, or the task is inherently narrative ("...so I'd
-lean toward approving, maybe 85% sure"). You still need the decision out of it.
-The naive move — regex for the first "approve" — fails silently the moment the
-model's *reasoning* mentions "reject" before its *conclusion* says "approve":
-you extract the wrong value with full confidence.
+Sometimes you can't get JSON: the producer answers in prose, or is a component
+you don't control. You still need the decision out of it. A regex for the first
+"approve" fails silently when the reasoning mentions "reject" before the
+conclusion, when the text says "cannot approve", or when a label is given twice.
 
-This extractor pulls labeled and scannable signals out of prose and, crucially,
-reports the outcome honestly per target:
+The rule here is narrow on purpose. A value is taken only where it stands ALONE:
 
-  ok        — exactly one unambiguous value found, valid for its type.
-  not_found — no value found; the caller re-asks or uses a default.
-  ambiguous — multiple *conflicting* values found (e.g. both "approve" and
-              "reject"); the caller must NOT guess — re-ask or escalate.
-  invalid   — a value was found but fails its type/enum/bounds.
+  - on a labeled line: `name: value`, `name = value` or `name is value`, with
+    nothing else on the line after the value; or
+  - as the whole reply (the model answered just `approve`), when the spec has
+    a single target.
 
-Extraction per target: prefer an explicit label ("Verdict: approve",
-"score = 85", "blocking is yes"); fall back to scanning the whole text.
+Quotes, bold marks, brackets and a final full stop around the value are ignored.
+Everything else is reported, never read: this script does not understand
+negation, hedging, units or sentences, so it does not try. Words BEFORE a label
+(`Final verdict:`) are not read either; two labels of one target must agree.
+
+Outcome per target:
+
+  ok        - one value, standing alone; every label of this target agrees.
+  not_found - no label, and the text does not mention a possible value.
+  ambiguous - a possible value is there but cannot be read safely: labels that
+              disagree, a label line with more than the value on it ("do not
+              approve", "85/100", "1,000", "85%", "approve, score 9"), or a
+              value mentioned only in unlabeled text. Do NOT guess: re-ask.
+  invalid   - a label is there but holds no allowed value, or a number outside
+              its bounds.
 
 Spec (spec.json):
   {"targets": [
@@ -27,8 +36,12 @@ Spec (spec.json):
      {"name": "score", "kind": "number", "min": 0, "max": 100},
      {"name": "blocking", "kind": "boolean"}]}
 
-Exit codes: 0 = every target extracted cleanly, 1 = not_found/ambiguous/invalid,
-2 = bad input. Stdlib only.
+A number is plain digits with an optional sign and decimal point (`85`, `-3`,
+`0.85`). A boolean is yes/true/y/1 or no/false/n/0.
+
+Exit codes: 0 = every target is ok, 1 = not_found/ambiguous/invalid (re-ask),
+2 = bad input. Exit 0 means the text stated each value alone and consistently;
+it does not mean the value is right. Stdlib only.
 """
 
 from __future__ import annotations
@@ -52,62 +65,114 @@ SPEC = S.record({"targets": S.list_of(S.one_of(
     S.record({"name": S.line, "kind": S.choice("boolean")})), 1)})
 
 
-def labeled_value(text: str, name: str) -> "str | None":
-    """Find `name: value`, `name = value`, or `name is value` (first token(s))."""
-    m = re.search(rf"\b{re.escape(name)}\b\s*(?::|=|\bis\b)\s*([^\n.,;]+)", text, re.I)
-    return m.group(1).strip() if m else None
+# A plain number. Longer runs of digits than this are not read as a value (they are reported).
+NUMBER = re.compile(r"[-+]?\d{1,15}(?:\.\d{1,15})?")
+WRAP = " \t\r\n*_`\"'“”‘’[]()<>"
 
 
-def extract_enum(text: str, name: str, values: list[str]):
-    lab = labeled_value(text, name)
-    if lab is not None:
-        matched = [v for v in values if re.search(rf"\b{re.escape(v)}\b", lab, re.I)]
-        if len(matched) == 1:
-            return "ok", matched[0]
-        if len(matched) == 0:
-            return "invalid", lab
-        return "ambiguous", matched
-    present = [v for v in values if re.search(rf"\b{re.escape(v)}\b", text, re.I)]
-    if len(present) == 1:
-        return "ok", present[0]
-    if len(present) == 0:
-        return "not_found", None
-    return "ambiguous", present
+def bare(clause: str) -> str:
+    """The clause without decoration around it: quotes, bold marks, brackets, a final full stop."""
+    prev = None
+    while prev != clause:
+        prev = clause
+        clause = clause.strip(WRAP)
+        if clause.endswith(".") or clause.endswith("!"):
+            clause = clause[:-1]
+    return clause
 
 
-def extract_number(text: str, name: str, lo, hi):
+def label_lines(text: str, name: str) -> "list[tuple[str, bool]]":
+    """Every `name: ...`, `name = ...`, `name is ...` in the text: (rest of that line, written with : or =).
+    A value on the line after `name:` counts as its line."""
+    found = []
+    for m in re.finditer(rf"(?<![\w-]){re.escape(name)}\b[*_`]*[ \t]*(:|=|\bis\b)[*_`]*[ \t]*(?:\r?\n[ \t]*)?([^\r\n]*)", text, re.I):
+        found.append((m.group(2), m.group(1) != "is"))
+    return found
+
+
+def settle(text: str, name: str, exact, mentions, alone: bool):
+    """One rule for every kind of target.
+    exact(clause)   -> the value if the bare clause is exactly one value, else None
+    mentions(text)  -> the possible values that appear somewhere in a text (for the report only)."""
+    values, seen, off, off_strong = [], [], [], False
+    for clause, strong in label_lines(text, name):
+        val = exact(bare(clause))
+        if val is not None:
+            if val not in values:
+                values.append(val)
+            continue
+        hits = mentions(clause)
+        if hits:
+            seen += [h for h in hits if h not in seen]
+        else:
+            off.append(bare(clause))
+            off_strong = off_strong or strong
+    if seen:  # a label line that says more than the value: negation, hedge, unit, second value
+        return "ambiguous", values + [h for h in seen if h not in values]
+    if len(values) > 1:  # labels disagree
+        return "ambiguous", values
+    if values and off_strong:  # one label gives a value, another `name:` gives something else
+        return "ambiguous", values + off
+    if values:
+        return "ok", values[0]
+    if off_strong:
+        return "invalid", off[0]
+    # No usable label. If this is the only target, the whole reply may be just the value; otherwise
+    # nothing in free text is read.
+    val = exact(bare(text)) if alone else None
+    if val is not None:
+        return "ok", val
+    hits = mentions(text)
+    if hits:
+        return "ambiguous", hits
+    return ("invalid", off[0]) if off else ("not_found", None)
+
+
+def extract_enum(text: str, name: str, values: list[str], alone: bool = False):
+    def exact(clause):
+        same = [v for v in values if v.lower() == clause.lower()]
+        return same[0] if len(same) == 1 else None
+
+    def mentions(part):
+        return [v for v in values if re.search(rf"(?<!\w){re.escape(v)}(?!\w)", part, re.I)]
+
+    return settle(text, name, exact, mentions, alone)
+
+
+def extract_number(text: str, name: str, lo, hi, alone: bool = False):
     def in_bounds(x):
         return (lo is None or x >= lo) and (hi is None or x <= hi)
 
-    lab = labeled_value(text, name)
-    src = lab if lab is not None else text
-    nums = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", src)]
-    nums = [int(n) if n.is_integer() else n for n in nums]
-    if lab is not None:
-        if not nums:
-            return "invalid", lab
-        val = nums[0]
-        return ("ok", val) if in_bounds(val) else ("invalid", val)
-    in_range = sorted({n for n in nums if in_bounds(n)})
-    if len(in_range) == 1:
-        return "ok", in_range[0]
-    if len(in_range) == 0:
-        return "not_found", None
-    return "ambiguous", in_range
+    def exact(clause):
+        if not NUMBER.fullmatch(clause):
+            return None
+        return float(clause) if "." in clause else int(clause)
+
+    def in_label(part):
+        return sorted(set(re.findall(r"\d+(?:[.,/]\d+)*%?", part)))
+
+    status, val = settle(text, name, exact, in_label, alone)
+    if status == "ok" and not in_bounds(val):
+        return "invalid", val
+    if status == "ambiguous" and not label_lines(text, name):
+        # Unlabeled text: only numbers within the bounds are candidates (a year is not a 0-100 score).
+        found = re.findall(r"-?\d+(?:\.\d+)?", text)
+        nums = sorted({exact(n) for n in found if exact(n) is not None and in_bounds(exact(n))})
+        nums += sorted({n[:20] + "..." for n in found if exact(n) is None})  # too long to read: say so
+        return ("ambiguous", nums) if nums else ("not_found", None)
+    return status, val
 
 
-def extract_bool(text: str, name: str):
-    lab = labeled_value(text, name)
-    src = lab if lab is not None else text
-    toks = set(re.findall(r"[A-Za-z01]+", src.lower()))
-    t, f = bool(toks & TRUE), bool(toks & FALSE)
-    if t and not f:
-        return "ok", True
-    if f and not t:
-        return "ok", False
-    if not t and not f:
-        return "not_found", None
-    return "ambiguous", ["true", "false"]
+def extract_bool(text: str, name: str, alone: bool = False):
+    def exact(clause):
+        word = clause.lower()
+        return True if word in TRUE else False if word in FALSE else None
+
+    def mentions(part):
+        toks = set(re.findall(r"[a-z]+|\d+", part.lower()))
+        return [w for w, known in (("true", TRUE), ("false", FALSE)) if toks & known]
+
+    return settle(text, name, exact, mentions, alone)
 
 
 def main() -> int:
@@ -129,18 +194,19 @@ def main() -> int:
         return 1
 
     problems: list[str] = []
+    alone = len(targets) == 1
     for t in targets:
         name, kind = t["name"], t["kind"]
         if kind == "enum":
-            status, val = extract_enum(text, name, t["values"])
+            status, val = extract_enum(text, name, t["values"], alone)
         elif kind == "number":
-            status, val = extract_number(text, name, t.get("min"), t.get("max"))
+            status, val = extract_number(text, name, t.get("min"), t.get("max"), alone)
         else:
-            status, val = extract_bool(text, name)
+            status, val = extract_bool(text, name, alone)
         if status == "ok":
             print(f"  {name} = {val!r}")
         else:
-            problems.append(f"{name}: {status} ({val!r}) — do not guess; re-ask or escalate"
+            problems.append(f"{name}: {status} ({val!r}) — not stated alone and consistently; do not guess, re-ask"
                             if status == "ambiguous" else f"{name}: {status} ({val!r})")
 
     if problems:
@@ -148,7 +214,8 @@ def main() -> int:
         for p in problems:
             print(f"  ✗ {p}", file=sys.stderr)
         return 1
-    print("✅ Every target extracted cleanly and unambiguously.")
+    print("✅ Every target has one value that stands alone on a labeled line (or is the whole reply); "
+          "no label disagrees. Whether the value is right was not checked.")
     return 0
 
 

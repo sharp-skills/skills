@@ -2,9 +2,10 @@
   "override_env": "GOVERNANCE_OVERRIDE",
   "no_touch": [
     {"path": "config/registry.json", "reason": "single source of truth"},
-    {"path": "migrations/*",         "reason": "immutable once applied"}
+    {"path": "migrations/*",         "reason": "immutable once applied"},
+    {"path": "**/auth/**",           "reason": "needs a security review"}
   ],
   "secret_globs": [".env", ".env.*", "*credentials*", "id_rsa*"],
-  "secret_cmd_patterns": ["\\bcat\\b[^|;&]*\\.env\\b", "printenv"],
+  "secret_cmd_patterns": ["printenv"],
   "drift_files": ["demo/config/*.json"]
 }

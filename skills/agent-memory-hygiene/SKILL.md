@@ -1,35 +1,39 @@
 ---
 name: agent-memory-hygiene
-description: Keep an agent's persistent memory trustworthy — every entry has provenance, entries expire and get re-verified, secrets never land in memory, and untrusted content is never stored as fact — so recall stays reliable instead of slowly poisoning the agent. Use this when agents write to and read from a long-lived memory store, when old remembered "facts" start misleading current runs, when memory grows without bound, or when you worry a prompt injection could persist into memory. The recall a stale or poisoned memory returns is worse than no memory at all.
+description: Rules for an agent's persistent memory, and a read-only lint that reports where a store breaks them — entries with no source, entries past an age limit, known secret formats, and facts that carry no trusted label. The lint finds; it does not block a write, and a clean run is not proof the store is clean. Use this when agents write to and read from a long-lived memory store, when old remembered "facts" start misleading current runs, when memory grows without bound, or when you worry a prompt injection could persist into memory. The recall a stale or poisoned memory returns is worse than no memory at all.
 license: Apache-2.0
+metadata:
+  version: "1.1.0"
 ---
 
 # Agent Memory Hygiene
 
 Persistent memory is what turns a stateless model into an agent that accrues context across runs — and it is exactly as dangerous as it is useful. Every property that makes memory helpful (it's durable, it's recalled automatically, it's trusted as background) is a liability when the memory is wrong: a stale fact is asserted as current, a secret written once is read into every future context, an attacker's "fact" survives long after the malicious page is closed. Unmaintained memory doesn't stay neutral; it rots, and rotten recall is worse than none.
 
-This skill is the hygiene that keeps recall trustworthy. It comes from operating a file-per-fact agent memory: each memory is a small record with provenance and a timestamp, distilled and retired on a discipline rather than hoarded. The check enforces four properties over the store.
+This skill is the hygiene that keeps recall worth trusting. It comes from operating a file-per-fact agent memory: each memory is a small record with provenance and a timestamp, distilled and retired on a discipline rather than hoarded. It has two parts: four rules for what goes into memory, and `memory_lint.py`, which reads a finished store and reports where the rules are broken.
+
+**What the script is.** A read-only lint of one JSON file in its own shape (see the script's head). It changes nothing: it does not block a write, expire, retire or rewrite an entry. The gate that refuses a bad write is yours to build, in your memory writer; the lint's rules are a starting point for it. What it reports is limited to what a pattern and a label can show, as each rule says below.
 
 ## The four properties
 
 1. **Provenance.** Every entry records where it came from — a source or trace id. A fact with no origin can't be trusted, can't be audited, and can't be retired *on cause* when its source is later found wrong. "I remember this" is not enough; "I remember this from run X" is.
-2. **Freshness.** Every entry carries a timestamp, and an entry past a max age without re-verification is flagged. Memory is point-in-time: the moment you assert an old fact as if it were checked today, you mislead. Old isn't automatically wrong — it's *unreviewed*, which is its own risk. The remedy is re-verify or retire, not blind trust.
-3. **No secrets.** Memory is read into many contexts with little scoping, so a credential in memory is a credential leaked broadly and repeatedly. Keep the secret in a vault and a *reference* to it in memory ("token in vault at ops/deploy"), never the token itself. The check greps for API keys, tokens, private keys, inline passwords, and PII.
-4. **No poison.** An entry sourced from untrusted content (a web page, an inbound message) may not be stored as an authoritative fact. This is how a prompt injection becomes *permanent*: the malicious instruction is recorded as truth and recalled forever. Untrusted-sourced entries stay typed as untrusted notes, never promoted to fact without verification (the memory-side of `agent-isolation`'s trifecta thinking).
+2. **Freshness.** Every entry carries a timestamp, and an entry older than one store-wide limit (`--max-age-days`) is flagged, as is a date more than a day in the future. Entries have no expiry of their own. Memory is point-in-time: the moment you assert an old fact as if it were checked today, you mislead. Old isn't automatically wrong — it's *unreviewed*, which is its own risk. The remedy is re-verify or retire, not blind trust.
+3. **No secrets.** Memory is read into many contexts with little scoping, so a credential in memory is a credential leaked broadly and repeatedly. Keep the secret in a vault and a *reference* to it in memory ("token in vault at ops/deploy"), never the token itself. The lint searches every text value of an entry (not only `text`) for a list of known forms: documented key prefixes of a few vendors (see `SECRETS` in the script), PEM private keys, JSON Web Tokens, URLs with a password, `password: value`-style pairs, long random-looking strings, and e-mail addresses. A list can find a secret; it can never show there is none, so a clean run says "no known secret format found", not "secret-free". Other personal data (phone, card, ID numbers) is not searched for. Add your own formats. One side effect: `password: <anything>` is reported even when the value is a reference, so write the reference as a sentence ("the deploy password is kept in the vault at ops/deploy").
+4. **No poison.** An entry sourced from untrusted content (a web page, an inbound message) may not be stored as an authoritative fact. This is how a prompt injection becomes *permanent*: the malicious instruction is recorded as truth and recalled forever. Untrusted-sourced entries stay typed as untrusted notes, never promoted to fact without verification (the memory-side of `agent-isolation`'s trifecta thinking). The lint checks the labels, not the truth: an entry typed `fact`, `rule` or `policy` (or with a missing or unknown type) must carry a `trust` label it knows as trusted (`verified`, `trusted`). A missing or unknown label is reported, also when the source is plainly external, such as a URL. Whether the content really was verified, the lint cannot know: the label is the writer's word.
 
 Plus two store-level guards against **unbounded growth**: exact-duplicate text is flagged (dedupe), and a total-size cap forces the distill-and-retire discipline — an ever-growing store drowns the relevant memory in noise and degrades recall.
 
 ## Write-time, not just audit-time
 
-The check is written to run as a lint (over the whole store, in CI or on a schedule), but its real value is at **write time**: gate what goes *into* memory. Reject the entry with no source, refuse to persist a secret, type an untrusted fact as a note. A memory that never admits rot doesn't need to be cleaned. Run the lint anyway — it catches what slipped in before the gate existed.
+The script runs as a lint (over the whole store, in CI or on a schedule). The bigger gain is at **write time**, and that part is not shipped: build a gate into your memory writer that rejects the entry with no source, refuses to persist a known secret form, and types an unlabeled or untrusted fact as a note. Run the lint as well — it catches what slipped in before the gate existed, and ageing, which only shows with time.
 
 ## Run vs read
 
 | Resource | Action | Why |
 |---|---|---|
-| `scripts/memory_lint.py` | **RUN** | Lints a store for provenance, freshness (`--max-age-days`, `--now`), secrets/PII, untrusted-as-fact poison, duplicates, and a size cap (`--max-entries`). |
+| `scripts/memory_lint.py` | **RUN** | Read-only. Reports missing sources, old or future dates (`--max-age-days`, `--now`), known secret formats and e-mail addresses, facts without a trusted label, duplicates, and a store over its size cap (`--max-entries`). |
 | `references/hygiene-design.md` | **READ** | The one-fact-per-entry model, distill-vs-hoard, write-time gating, and tuning age/size for your domain. |
-| `examples/selftest.sh` | **RUN** | Proves each rot on a shipped healthy and rotten store. |
+| `examples/selftest.sh` | **RUN** | Runs the lint on the cases in `examples/cases.json`: each finding, and stores that must pass. |
 
 ```bash
 python3 .../memory_lint.py --store memory.json --max-age-days 180
@@ -46,11 +50,12 @@ python3 .../memory_lint.py --store memory.json --max-age-days 180
 
 ## Verification checklist
 
-- [ ] `sh examples/selftest.sh` passes (healthy → 0; secret/no-provenance/stale/poison/duplicate/over-cap → 1; missing store → 2).
+- [ ] `sh examples/selftest.sh` passes (nothing found → 0; secret form/no source/stale/future date/unlabeled or untrusted fact/duplicate/over-cap → 1; missing store → 2).
 - [ ] Every entry has a source/trace id and a timestamp.
 - [ ] Secrets are references to a vault, never literal values.
-- [ ] Untrusted-sourced entries are typed as untrusted, never as authoritative facts.
-- [ ] The store has a size cap and a distill/retire routine, and the check runs at write time, not only as an audit.
+- [ ] Untrusted-sourced entries are typed as untrusted, never as authoritative facts; every fact, rule or policy carries a trusted label set after a real check.
+- [ ] The store has a size cap and a distill/retire routine, and your own write gate applies these rules at write time; the lint is the audit behind it.
+- [ ] Nobody reads a clean lint run as "no secrets": it means no *known* form was found.
 
 ## Related skills in this bundle
 
