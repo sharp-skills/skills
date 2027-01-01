@@ -10,7 +10,8 @@ output is usable or a re-ask is needed.
 
 Pipeline:
 
-  1. EXTRACT — take the JSON from the one fenced block (unmarked or marked
+  1. EXTRACT — a reply that is one object from its first `{` to its last `}`
+     is taken as it is. Otherwise take the JSON from the one fenced block (unmarked or marked
      `json`; a block with another mark is reported), or else from the first
      `{` or `[` of the reply to the bracket that closes it (brackets inside
      strings do not count). Two fenced blocks, a second `{` outside the part
@@ -103,6 +104,9 @@ def extract(raw: str) -> "tuple[str | None, str]":
     """(candidate JSON text, why there is none). There must be ONE place the answer can be: two
     fenced blocks, or a `{` outside the block that was taken, may be a draft and a final answer, and
     this check cannot tell which is which."""
+    whole = raw.strip()
+    if whole.startswith("{") and balanced(whole, 0) == len(whole):
+        return whole, ""  # the reply is one object; fence marks inside its strings are text
     blocks = list(FENCE.finditer(raw))
     if len(blocks) > 1:
         return None, f"{len(blocks)} fenced blocks in the output — cannot tell which one is the answer"

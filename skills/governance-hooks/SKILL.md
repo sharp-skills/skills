@@ -53,9 +53,11 @@ This table is the whole promise of the hook: what is not in it is not read, and 
 | | without a path field: each text in its input, whole and cut into words and quoted texts as a command | `destination: config/registry.json` | as a command |
 | a path (a path field, or a name from a command) | absolute: as it stands. Relative: tried from the `cwd` of the call, from `--root` and from the folder the hook runs in; a hit from one of them counts. A leading `~` is the home folder. Letter case is ignored. | `rm "my file.json"` with `cwd` in `config/`, zone `config/my file.json` | ask |
 | a rule (`no_touch[].path`, `secret_globs`) | a glob on the path relative to `--root`, and on the file name alone; `*` and `?` also stand for `/` | `.env` fits `deploy/.env`; `migrations/*` fits `migrations/2026/001.sql` | |
-| | a no-touch rule also covers the folder it names and what is under it | `migrations/*` covers `migrations`; `vendor` covers `vendor/lib/x.py` | |
+| | a no-touch rule also covers the folder it names and what is under it; a rule without a `/` does so in a folder further down too | `migrations/*` covers `migrations`; `vendor` covers `vendor/lib/x.py` and `sub/vendor/x.py` | |
 | | each `**/` may also stand for no folder | `**/auth/**/login.py` fits `auth/login.py` and `src/auth/login.py` | |
 | | a rule that starts with `/` or `~/` is tried on the full path; a leading `./` says nothing | `/srv/app/live/*`, `~/.aws/*` | |
+
+Limits of these rows: a rule or a name in a command that is made only of dots, slashes and hyphens (`./-`) is not read; a rule with a `/` covers its folder only where the rule says (`migrations/*` does not cover `other/migrations`); the texts of a tool in none of the lists are tried against `secret_cmd_patterns` joined by blanks, so a pattern anchored with `^` or `$` may miss one of them.
 
 Not read, so nobody assumes it:
 

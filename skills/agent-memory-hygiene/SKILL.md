@@ -39,12 +39,14 @@ Each row has a case of the same number in `examples/cases.json` (`M1 …`), run 
 | M17 | `password is …` (also `passwd`, `pwd`, `passphrase`) where the next word holds a digit or one of `!@#$%^&*` | `the password is changeme1` | found |
 | M18 | 32 or more letters, digits, `-` or `_` in a row with a capital, a small letter and a digit among them | `Xy7Xy7Xy7Xy7Xy7Xy7Xy7Xy7Xy7Xy7Xy7Xy7` | found |
 | M19 | an e-mail address | `person@example.com` | found |
-| M20 | where M8–M19 are searched: each field name and each text or number value of the entry, also in nested objects and lists; a value is read together with the name of its field (`"password": "x"` is `password: x`) | `"owners": {"person@example.com": true}` | found |
+| M20 | where M8–M19 are searched: each field name and each text or number value of the entry, also in nested objects and lists; a value is read together with the name of its field (`"password": "x"` is `password: x`). A message does not print a find: a field name, id, label or date that is one is shown as `<hidden>` | `"owners": {"person@example.com": true}` | found |
 | M21 | `type` and `trust`, letter case ignored, nothing else in the field. Types `note`, `project`, `reference` need no label | `"type": "fact", "trust": "verified"` | another type, or none, without the label `verified` or `trusted` |
 | M22 | the `text` of two entries, letter case and runs of blanks aside | `The prod region is us-east-1.` twice | they are the same |
 | M23 | the number of entries against `--max-entries` | 4 entries, cap 2 | it is above the cap |
 
 Not read: a secret in a form that is not M8–M19 (so a clean run says "no listed secret form found", never "no secrets"); a secret split over two fields; phone, card and ID numbers; whether a `source` exists or a `trust` label is deserved; near-duplicates. `true`, `false` and `null` hold nothing to search. A field of the wrong JSON type (a number for `text`, an entry that is not an object) is bad input, exit 2.
+
+Limits: the minutes of a time offset are not checked (`+01:60` is read as two hours). Entries with an empty or blank `text` are not compared as duplicates.
 
 ## The four properties
 

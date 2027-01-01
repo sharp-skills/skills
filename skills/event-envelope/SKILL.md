@@ -65,7 +65,7 @@ This table is the whole promise (`--help` prints the same). The checker is not a
 
 E5, E6 and E7 apply to a field that is present, whatever it holds: `null` or a number is a value, not "absent". A part of the table that has the wrong kind in the schema (`"format": ["date-time"]`, an `enum` that is no list, a `type` name JSON Schema does not have) is bad input, exit 2, and so is a stream with no envelope in it.
 
-**Not checked:** other keywords of the schema (`minLength`, `pattern`, `additionalProperties`, `minimum` on another field, `$ref`, `oneOf`, nested `properties`, other formats) and fields of an envelope that the schema does not list, so a misspelt optional field (`pipeline_mod`) shows on the `Not checked:` line. What is inside `payload` is not looked at. To apply your whole schema, run a JSON Schema validator yourself, for example python-jsonschema: `references/envelope-design.md` shows how.
+**Not checked:** other keywords of the schema (`minLength`, `pattern`, `additionalProperties`, `minimum` on another field, `$ref`, `oneOf`, nested `properties`, other formats) and fields of an envelope that the schema does not list, so a misspelt optional field (`pipeline_mod`) shows on the `Not checked:` line. What is inside `payload` is not looked at. Numbers with a fraction or an exponent are read as ordinary floating-point numbers (about 15 to 17 digits): `2.0000000000000001` is taken as `2.0`. To apply your whole schema, run a JSON Schema validator yourself, for example python-jsonschema: `references/envelope-design.md` shows how.
 
 ## Common pitfalls
 

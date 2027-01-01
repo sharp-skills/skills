@@ -23,7 +23,9 @@ What this check reads (the same table, with examples, is in SKILL.md). Of a call
                  prints it: 1000.0 for 1e3) or in the values of `args` joined by single spaces
                  in the order of the file; and `approved` is not true.
   4. REDUNDANT   an earlier line of the same file has the same `tool` and equal `args` (equal as
-                 JSON values: key order aside, 1 equals 1.0, true does not equal 1).
+                 JSON values: key order aside; true does not equal 1; whole numbers are compared
+                 exactly; numbers with a fraction or an exponent as floating-point numbers; a
+                 whole number never equals one with a fraction or an exponent, so 1 is not 1.0).
 
 Not read: a placeholder that is only part of a text (`cat <path>`) or of another form; a
 destructive command in a form the patterns do not list (`find -delete`, a script file, an
@@ -69,18 +71,11 @@ CALL = S.record(optional={"tool": S.line, "args": S.mapping(S.anything, S.docume
 PLACEHOLDER = re.compile(r"(^<.*>$|\bTODO\b|\bFIXME\b|\bassumed\b|\bxxx\b|your-[\w-]*-here|^\s*$)", re.I)
 
 
-def by_value(value):
-    """The value with every whole-number float as an integer, so that 1 and 1.0 are written alike."""
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    if isinstance(value, dict):
-        return {k: by_value(v) for k, v in value.items()}
-    return [by_value(v) for v in value] if isinstance(value, list) else value
-
-
 def canon(tool: str, args: dict) -> str:
-    """Identity of a call: the tool and its arguments as JSON values, key order aside."""
-    return tool + "\x00" + json.dumps(by_value(args), sort_keys=True, ensure_ascii=False)
+    """Identity of a call: the tool and its arguments as JSON, key order aside. A whole number is
+    written in full and a number with a fraction or an exponent as Python prints the float, so the
+    two kinds are never alike (1 is not 1.0)."""
+    return tool + "\x00" + json.dumps(args, sort_keys=True, ensure_ascii=False)
 
 
 def leaves(value, keys: bool = True) -> list[str]:
@@ -117,7 +112,7 @@ def main() -> int:
     calls = S.json_lines(args.calls, CALL)
 
     violations: list[str] = []
-    seen: set[str] = set()
+    seen: set = set()
     checked = len(calls)
 
     for i, call in enumerate(calls, 1):

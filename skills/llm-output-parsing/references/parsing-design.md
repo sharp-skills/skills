@@ -42,7 +42,7 @@ guessed:
 - Each place where the name is directly followed by `:`, `=` or `is` counts as
   a label, also inside the reasoning, and they must hold the same value. A
   place of that kind in a form the table does not list (`Score**: 6`,
-  `__Score:__ 6`, `subscore: 6`) is reported, not skipped. The name written another way
+  `Score_: 6`, `subscore: 6`) is reported, not skipped. The name written another way
   (`Score - 6`, `Scores: 6`) is not a label and is not compared. "My first
   verdict is reject, but…" followed by `Verdict: approve` is two labels that
   disagree. So is "The verdict is below." or "Verdict is maybe" followed by

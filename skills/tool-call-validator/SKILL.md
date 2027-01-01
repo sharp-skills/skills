@@ -35,7 +35,9 @@ Of each line of the calls file the script reads `tool`, `args` and `approved`. T
 | Destructive, when `approved` is not `true` | the tool has `"destructive": true` | any `write_file` call |
 | | a pattern of the tool's `destructive_patterns` (a regular expression, letter case ignored) is found in one text of `args`: a key or a value, at any depth; a number, `true` or `false` is read as the script prints it (`1000.0` for `1e3`) | `{"command": "rm -fr data"}`, `{"command": {"rm": ["-rf", "data"]}}` |
 | | … or in the values of `args` joined by single spaces, in the order of the file | `["DROP", "TABLE", "users"]`, `["kill", "-9", 4242]` |
-| Redundant | an earlier line of the same file has the same `tool` and equal `args`: equal as JSON values, so key order does not count, `1` equals `1.0`, and `true` does not equal `1` | the same `rm -rf node_modules` twice |
+| Redundant | an earlier line of the same file has the same `tool` and equal `args`: equal as JSON values, so key order does not count and `true` does not equal `1`; whole numbers are compared exactly, numbers with a fraction or an exponent as floating-point numbers, and a whole number never equals one of those (`1` and `1.0` are not a repeat) | the same `rm -rf node_modules` twice |
+
+Limit of these rows: a number with a fraction or an exponent (`0.5`, `1e3`) is a floating-point number, which the destructive patterns see as Python prints it, and two such numbers that differ only beyond about 17 digits count as equal.
 
 Not read, so the check passes them without a word:
 

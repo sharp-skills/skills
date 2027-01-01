@@ -84,19 +84,37 @@ DECIMAL_DIGITS = 15
 PAIRS = {"*": "*", "`": "`", '"': '"', "'": "'", "“": "”", "‘": "’", "[": "]", "(": ")"}
 
 
-def bare(clause: str) -> str:
-    """The clause without decoration that stands AROUND it as a matched pair (quotes, `*`,
-    backticks, square or round brackets) and without one final full stop. Nothing one-sided is
-    removed: `<5`, `~85`, `approve?` stay as they are, and so are not a value."""
+def peeled(clause: str):
+    """The clause as it stands, then with each layer of decoration taken off in turn: a matched pair
+    AROUND it (quotes, `*`, backticks, square or round brackets) or a final full stop. Nothing
+    one-sided is removed: `<5`, `~85`, `approve?` stay as they are, and so are not a value."""
     prev = None
     while prev != clause:
         prev = clause
         clause = clause.strip()
+        if clause != prev:
+            continue
+        yield clause
         if len(clause) >= 2 and PAIRS.get(clause[0]) == clause[-1]:
             clause = clause[1:-1]
         elif clause.endswith(".") and not clause.endswith(".."):
             clause = clause[:-1]
-    return clause
+
+
+def bare(clause: str) -> str:
+    """The clause with all of that decoration taken off."""
+    return list(peeled(clause))[-1]
+
+
+def first_value(clause: str, exact):
+    """The value the clause is, looked for before any decoration is removed and then after each
+    layer: an enum value `U.S.` or `(red)` is found as it stands, before its own full stop or
+    brackets could be taken for decoration."""
+    for form in peeled(clause):
+        val = exact(form)
+        if val is not None:
+            return val
+    return None
 
 
 ODD = "looks like a label but is not in a listed form: "
@@ -106,21 +124,24 @@ def label_lines(text: str, name: str) -> "tuple[list[str], list[str]]":
     """(clauses, odd). Every place where the name is followed by `:`, `=` or `is`, with nothing but
     marks and blanks between, is looked at. Where it is a label in a listed form (`name: ...`,
     `name = ...`, `name is ...`; the name not glued to a letter, digit, `_` or `-` before it, or
-    alone inside one matched pair of `**` or `__`), the
+    alone inside one matched pair of `**` or `__`, or `__name:__` as `**name:**`), the
     rest of its line is a clause; a value on the line after `name:` counts as its line. Where it is
-    not (`Score**: 6`, `__Score:__ 6`, `subscore: 6`), the place goes to `odd`: reported, never
+    not (`Score**: 6`, `Score_: 6`, `subscore: 6`), the place goes to `odd`: reported, never
     skipped."""
     # Bold marks may close after the separator (`**Verdict:** approve`): a run of them that is followed
     # by a blank belongs to the label. A run that touches the value (`:**approve**`) is the value's.
     # The name alone inside one matched pair of `**` or `__` (`**Verdict**: approve`) is the same label.
     # Other marks between the name and the separator (`Verdict**: approve`) are not a listed form.
-    listed = re.compile(rf"(?<![\w-]){re.escape(name)}\b[ \t]*(?::|=|\bis\b)(?:[*_`]+(?=[ \t\r\n]|$))?"
-                        rf"[ \t]*(?:\r?\n[ \t]*)?([^\r\n]*)", re.I)
-    paired = re.compile(rf"(?<![\w*-])(\*\*|__){re.escape(name)}\1[ \t]*(?::|=|\bis\b)(?:[*_`]+(?=[ \t\r\n]|$))?"
-                        rf"[ \t]*(?:\r?\n[ \t]*)?([^\r\n]*)", re.I)
+    # `__Verdict is__ approve` is `**Verdict is** approve` written with underscores.
+    sep = r"(?::|=|\bis\b)"
+    rest = r"[ \t]*(?:\r?\n[ \t]*)?([^\r\n]*)"
+    listed = re.compile(rf"(?<![\w-]){re.escape(name)}\b[ \t]*{sep}(?:[*_`]+(?=[ \t\r\n]|$))?{rest}", re.I)
+    paired = re.compile(rf"(?<![\w*-])(\*\*|__){re.escape(name)}\1[ \t]*{sep}(?:[*_`]+(?=[ \t\r\n]|$))?{rest}", re.I)
+    under = re.compile(rf"(?<![\w*-])__{re.escape(name)}\b[ \t]*(?::|=|\bis)__(?=[ \t\r\n]|$){rest}", re.I)
     clauses, odd = [], []
-    for place in re.finditer(rf"(?={re.escape(name)}(?:[^\w\s:=]|_)*[ \t]*(?:[:=]|is\b))", text, re.I):
-        label = listed.match(text, place.start()) or paired.match(text, max(place.start() - 2, 0))
+    for place in re.finditer(rf"(?={re.escape(name)}(?:[^\w\s:=]|_)*[ \t]*(?:[:=]|is(?:\b|__)))", text, re.I):
+        before = max(place.start() - 2, 0)
+        label = listed.match(text, place.start()) or paired.match(text, before) or under.match(text, before)
         if label:
             clauses.append(label.group(label.lastindex))
         else:
@@ -131,7 +152,8 @@ def label_lines(text: str, name: str) -> "tuple[list[str], list[str]]":
 
 def settle(text: str, name: str, exact, mentions, alone: bool):
     """One rule for every kind of target.
-    exact(clause)   -> the value if the bare clause is exactly one value, else None
+    exact(clause)   -> the value if the clause is exactly one value, else None; it is asked about
+                       the clause as it stands first, then with each layer of decoration removed
     mentions(text)  -> the possible values that appear somewhere in a text (for the report only).
     Each label of the target must hold the same value, alone. A label that holds anything else
     (another value, more words, no value at all) is never skipped in favour of a better one, and
@@ -139,7 +161,7 @@ def settle(text: str, name: str, exact, mentions, alone: bool):
     values, seen, off = [], [], []
     clauses, odd = label_lines(text, name)
     for clause in clauses:
-        val = exact(bare(clause))
+        val = first_value(clause, exact)
         if val is not None:
             if val not in values:
                 values.append(val)
@@ -163,7 +185,7 @@ def settle(text: str, name: str, exact, mentions, alone: bool):
         return "invalid", off[0]
     # No label at all. If this is the only target, the whole reply may be just the value; otherwise
     # nothing in free text is read.
-    val = exact(bare(text)) if alone else None
+    val = first_value(text, exact) if alone else None
     if val is not None:
         return "ok", val
     hits = mentions(text)
@@ -172,6 +194,8 @@ def settle(text: str, name: str, exact, mentions, alone: bool):
 
 def extract_enum(text: str, name: str, values: list[str], alone: bool = False):
     def exact(clause):
+        if clause in values:  # as written, letter case and punctuation included
+            return clause
         same = [v for v in values if v.lower() == clause.lower()]
         return same[0] if len(same) == 1 else None
 

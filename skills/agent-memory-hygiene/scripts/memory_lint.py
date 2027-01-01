@@ -94,19 +94,28 @@ def long_mixed(value: str) -> bool:
     return any(re.search("[a-z]", r) and re.search("[A-Z]", r) and re.search("[0-9]", r) for r in RUN.findall(value))
 
 
+HIDDEN = "<hidden>"
+
+
+def shown(text: str) -> str:
+    """A piece of the store as a message may print it: a field name, an id, a label, a date. If it
+    holds one of the listed secret forms or an e-mail address, it is not printed."""
+    return HIDDEN if long_mixed(text) or any(rx.search(text) for rx, _ in SECRETS) else text
+
+
 def texts(value, where="", name=""):
     """(where it stands, the text to search) for each field name and each text or number inside an
-    entry: the entry is open, so a secret can sit in `source`, in a field this lint does not know, or
+    entry; `where` is for printing, so a field name that is itself a find is hidden in it. The entry: the entry is open, so a secret can sit in `source`, in a field this lint does not know, or
     deeper. true, false and null hold nothing to search; the name of their field is still searched."""
     if isinstance(value, bool) or value is None:
         return
     if isinstance(value, (str, int, float)):
         # Searched together with the whole name of its field, so `"password": "..."` reads like
         # `password: ...`.
-        yield where, f"{name}: {value}" if where else str(value)
+        yield where, f"{name}: {value}" if name else str(value)
     elif isinstance(value, dict):
         for key, inner in value.items():
-            inside = f"{where}.{key}" if where else key
+            inside = f"{where}.{shown(key)}" if where else shown(key)
             yield inside, key
             yield from texts(inner, inside, key)
     elif isinstance(value, list):
@@ -148,11 +157,16 @@ def main() -> int:
         raise S.Damaged(f"--now: not a valid ISO timestamp: {args.now!r} (forms read: 2026-06-01, "
                         f"2026-06-01T12:00:00, with Z or +02:00 after the time)")
 
+    try:
+        limit = timedelta(days=args.max_age_days)
+    except OverflowError:  # more days than a span of time can hold: no entry is older than that
+        limit = timedelta.max
+
     violations: list[str] = []
     seen: dict[str, str] = {}
 
     for e in entries:
-        eid = e.get("id", "<no-id>")
+        eid = shown(e.get("id", "<no-id>"))
         text = e.get("text", "")
 
         # 1. provenance
@@ -163,15 +177,15 @@ def main() -> int:
         stamp = e.get("updated") or e.get("created")
         ts = parse_ts(stamp)
         if ts is None:
-            shown = f" ({stamp.strip()[:40]!r} is not in a form this lint reads)" if stamp and stamp.strip() else ""
-            violations.append(f"{eid}: no valid 'updated'/'created' timestamp{shown} — staleness can't be assessed")
+            what = f" ({shown(stamp.strip())[:40]!r} is not in a form this lint reads)" if stamp and stamp.strip() else ""
+            violations.append(f"{eid}: no valid 'updated'/'created' timestamp{what} — staleness can't be assessed")
         else:
             # Compared as exact spans of time: 36 hours is more than 1 day. Only the figure shown is rounded.
             age = now - ts
             if -age > timedelta(days=1):
                 violations.append(f"{eid}: dated {-age.total_seconds() / 86400:.1f}d in the future — "
                                   f"the date cannot be right, so its age is unknown")
-            elif age > timedelta(days=args.max_age_days):
+            elif age > limit:
                 violations.append(f"{eid}: {age.total_seconds() / 86400:.1f}d old (> {args.max_age_days}d) "
                                   f"and un-reviewed — re-verify or retire")
 
@@ -191,18 +205,19 @@ def main() -> int:
         # 4. trust labels: what may steer behaviour needs a label known as trusted
         trust = e.get("trust", "").lower()  # letter case aside, a label is known only exactly as written
         etype = e.get("type", "").lower()
+        trust_shown, etype_shown = shown(trust), shown(etype)
         if etype not in NOT_AUTHORITATIVE and trust not in TRUSTED:
             known = "/".join(TRUSTED)
-            kind = f"stored as {etype!r}" if etype in AUTHORITATIVE else (
-                f"type {etype!r} is not one this lint knows, so it is treated as a fact," if etype else
+            kind = f"stored as {etype_shown!r}" if etype in AUTHORITATIVE else (
+                f"type {etype_shown!r} is not one this lint knows, so it is treated as a fact," if etype else
                 "has no 'type', so it is treated as a fact,")
             external = " (its source is a URL)" if EXTERNAL.search(e.get("source", "")) else ""
             if trust in UNTRUSTED:
                 violations.append(
-                    f"{eid}: sourced from {trust!r} but {kind} — untrusted "
+                    f"{eid}: sourced from {trust_shown!r} but {kind} — untrusted "
                     f"content must not be recorded as an authoritative fact")
             elif trust:
-                violations.append(f"{eid}: {kind} but its trust label {trust!r} is not a known trusted label "
+                violations.append(f"{eid}: {kind} but its trust label {trust_shown!r} is not a known trusted label "
                                   f"({known}){external} — unknown labels are reported, not accepted")
             else:
                 violations.append(f"{eid}: {kind} but has no 'trust' label{external} — "

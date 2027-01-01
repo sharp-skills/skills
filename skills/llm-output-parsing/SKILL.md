@@ -34,11 +34,11 @@ This table is the whole promise. Each row has a case of the same number in `exam
 | P2 | `name = value` | `score = 85` | `85` |
 | P3 | `name is value` | `blocking is yes` | `True` |
 | P4 | words before the name are not read | `Final verdict: approve` | `approve` |
-| P5 | `*`, `_` or backticks that close right after the `:`, `=` or `is` and are followed by a blank | `**Verdict:** approve` | `approve` |
+| P5 | `*`, `_` or backticks that close right after the `:`, `=` or `is` and are followed by a blank; with `__` on both sides it is the same label | `**Verdict:** approve`, `__Verdict is__ approve` | `approve` |
 | P5b | the name alone inside one matched pair of `**` or `__`, directly followed by `:`, `=` or `is`; in every other respect the label of P1–P3 | `**Verdict**: approve`, `__Verdict__: approve` | `approve` |
 | P6 | the value on the line after `name:` | `Verdict:` / `approve` | `approve` |
 | P7 | a matched pair around the value (quotes, `*`, backticks, `[]`, `()`) and a final full stop | `Verdict: **approve**.` | `approve` |
-| P8 | enum: one of the spec's values, letter case ignored | `Verdict: APPROVE` | `approve` |
+| P8 | enum: one of the spec's values. The value as it stands is compared first, before a mark or full stop is removed, so `U.S.` and `(red)` can be values; letter case is ignored unless it tells two values apart | `Verdict: APPROVE` | `approve` |
 | P9 | number: digits 0–9 with an optional sign, up to 30 digits, read exactly | `Timestamp: 1735689600000000` | `1735689600000000` |
 | P10 | number: a decimal with a point, up to 15 digits after its leading zeros | `Score: 85.5` | `85.5` |
 | P11 | boolean: `yes`, `true`, `y`, `1`, `no`, `false`, `n`, `0`, letter case ignored | `Blocking: No` | `False` |
@@ -52,7 +52,7 @@ Reported, exit 1, when the check meets it:
 | P14 | two labels of one target with different values | `Verdict: reject` … `Verdict: approve` | `ambiguous` |
 | P15 | a label line with more than the value, or a one-sided mark | `Verdict: do not approve`, `Score: 85/100`, `Score: <5` | `ambiguous` |
 | P16 | a label with a value beside a label of the same target without one | `Verdict is maybe` … `Verdict: approve` | `ambiguous` |
-| P17 | the name followed by `:`, `=` or `is` in a form that is not P1–P5b: other marks between the name and the `:`, `_` glued to the name, or the name inside a longer word | `Score**: 6`, `__Score:__ 6`, `subscore: 6`, `non-blocking: yes` | `ambiguous`, "looks like a label but is not in a listed form" |
+| P17 | the name followed by `:`, `=` or `is` in a form that is not P1–P5b: other marks between the name and the `:`, `_` glued to the name, or the name inside a longer word | `Score**: 6`, `Score_: 6`, `subscore: 6`, `non-blocking: yes` | `ambiguous`, "looks like a label but is not in a listed form" |
 | P18 | a number longer than P9 or P10 | `Score: 0.12345678901234567` | `ambiguous` |
 | P19 | no label, and a possible value in the text: an enum value as a whole word, a boolean word, a number inside the target's bounds | `I cannot approve this` | `ambiguous` |
 | P20 | labels that hold no allowed value; a labeled number outside its bounds | `Verdict: maybe`, `Score: 150` | `invalid` |
@@ -60,11 +60,13 @@ Reported, exit 1, when the check meets it:
 
 Not read, and not noticed: the name written without `:`, `=` or `is` right after it (`Score - 6`, `Score → 6`, `Scores: 6`, `Score (final): 6`, a full-width colon). Such a line is not a label. If a label in a listed form is also there, that label is read and the other line is not compared with it; if none is, row P19 or P21 applies. Sentences are not understood: negation, hedging and units are never interpreted, only reported by rows P15 and P19.
 
+Limits: closing full stops that are repeated with blanks between count as one (`red. .` is `red`). A number with a fraction is an ordinary floating-point number, in prose and in JSON, also in what `--value` prints: about 15 to 17 digits are kept, and a very small one becomes 0.
+
 **`output_validate.py` (mostly JSON).**
 
 | № | Form | Example | Result |
 |---|---|---|---|
-| J1 | the reply is one JSON object | `{"action": "approve"}` | checked |
+| J1 | the reply is one JSON object, from its first `{` to its last `}`; fence marks inside its strings are text | `{"action": "approve"}` | checked |
 | J2 | one fenced block, unmarked or marked `json` in any letter case, that holds the object; prose around it without `{` | ` ```json ` … ` ``` ` | checked |
 | J3 | one object in prose, taken from the first `{` to the bracket that closes it; no `{` or `[` before it, no `{` after it | `Here it is: {"action": "approve"} Thanks.` | checked |
 | J4 | repair: a comma that follows a value and stands directly before `}` or `]`, outside strings | `{"action": "approve",}` | comma dropped |
@@ -93,7 +95,7 @@ A matched pair around the value (quotes, `**bold**`, backticks, square or round 
   - two labels of one target that disagree (`Initial verdict: reject` … `Final verdict: approve`; `my first verdict is reject, but…` in the reasoning);
   - a label with a value beside a label of the same target without one (`The verdict is below.` or `Verdict is maybe`, then `Verdict: approve`): the second is not taken over the first;
   - a label line that holds more than the value: `Verdict: do not approve`, `probably approve`, `<5`, `85 points`, `85/100`, `85%`, `1,000`;
-  - a place that looks like a label and is not in a listed form (`Score**: 6`, `__Score:__ 6`, `subscore: 6`);
+  - a place that looks like a label and is not in a listed form (`Score**: 6`, `Score_: 6`, `subscore: 6`);
   - a value that appears only in unlabeled text (`I cannot approve this`, `there are 3 open bugs`). For a number, only figures inside the target's bounds count, so a `2026` does not disturb a 0–100 score.
 - **invalid** — the labels of the target hold no allowed value (`Verdict: maybe`), or a labeled number is outside its bounds (`Score: 150`). An out-of-range number without a label is not seen as a score at all.
 
@@ -107,7 +109,7 @@ Blocking: <yes|no>
 
 Tell the producer to write the bare word or number there, without the angle brackets. The reasoning above those lines may say anything, as long as it does not itself write `verdict:`, `verdict =` or `verdict is`: each such place counts as a label and must hold the same value, alone.
 
-**Changed in 1.1.0, on purpose.** Replies that version 1.0 read are now reported instead: a value found only in unlabeled text (`I would approve this`); a label line with anything after the value (`approve, score 9`, `approve;`, `approve (sure)`, `85%`); a label repeated with another or no value; a reply that also holds the name glued into another label (`subscore: 6`, `risk_score: 6`, `__Score:__ 6`); a whole number of more than 30 digits or a decimal of more than 15, which 1.0 rounded. A labeled decimal is now read whole (`85.5`, not `85`; `0.85`, not `0`), and `85.0` is reported as `85.0`. A whole number of 17 to 30 digits is read exactly, where 1.0 rounded it. `**Verdict**: approve` and `__Verdict__: approve` are now labels like `Verdict: approve`. Version 1.0 did not see them as labels and scanned the whole reply instead, so it refused such a reply when the reasoning named another value (`I first wanted to reject` … `**Verdict**: approve`); it now passes, exactly as the same reply with the plain label always did. So two kinds of reply that 1.0 refused only because it misread them now pass: a decimal whose whole part alone was out of bounds, and an enum value that holds `.`, `,` or `;` or contains another value of the enum.
+**Changed in 1.1.0, on purpose.** Replies that version 1.0 read are now reported instead: a value found only in unlabeled text (`I would approve this`); a label line with anything after the value (`approve, score 9`, `approve;`, `approve (sure)`, `85%`); a label repeated with another or no value; a reply that also holds the name glued into another label (`subscore: 6`, `risk_score: 6`, `Score_: 6`); a whole number of more than 30 digits or a decimal of more than 15, which 1.0 rounded. A labeled decimal is now read whole (`85.5`, not `85`; `0.85`, not `0`), and `85.0` is reported as `85.0`. A whole number of 17 to 30 digits is read exactly, where 1.0 rounded it. `**Verdict**: approve`, `__Verdict__: approve` and `__Verdict is__ approve` are now labels like `Verdict: approve`. Version 1.0 did not see them as labels and scanned the whole reply instead, so it refused such a reply when the reasoning named another value (`I first wanted to reject` … `**Verdict**: approve`); it now passes, exactly as the same reply with the plain label always did. So two kinds of reply that 1.0 refused only because it misread them now pass: a decimal whose whole part alone was out of bounds, and an enum value that holds `.`, `,` or `;` or contains another value of the enum.
 
 ## Half 2 — validating "mostly JSON"
 
@@ -118,7 +120,7 @@ When you *did* get JSON, the boundary is a four-stage pipeline, and its safety r
 3. **Parse.** Strictly: a key given twice, `NaN`, infinity or a number too long to read is not usable JSON. If it still won't parse after the safe repair, that's a re-ask, not a heroics problem.
 4. **Validate** (J5–J8). Required fields present, types correct, enums and numeric bounds respected — where a structurally-valid but semantically-wrong output (an out-of-range score, an invented enum value) is caught before it reaches a consumer. Only `required`, `type`, `enum`, `minimum` and `maximum` are applied, on the top-level fields the schema names; a schema with another keyword is refused (exit 2) instead of half-checked. Fields the schema does not name, and everything nested inside a field, pass unchecked, and the success line says so. As in JSON Schema, `true` is not `1` in an enum and `1` equals `1.0`, and a bound applies only to a number: give `type` as well if a text must not pass. Unlike JSON Schema, `integer` refuses `5.0`.
 
-**Changed in 1.1.0, on purpose.** Replies that version 1.0 accepted are now a re-ask: two fenced blocks (1.0 took the first); a `{` outside the part taken; `true` or `false` where the enum lists `1` or `0`; a comma with no value before it (`{,}`, `[1,,]`), which 1.0 removed. A comma inside a string is no longer touched by the repair. One kind of reply that 1.0 refused only because it misread it now passes: a valid object with `{`, `}`, `[`, `]` or `,}` inside a string.
+**Changed in 1.1.0, on purpose.** Replies that version 1.0 accepted are now a re-ask: two fenced blocks (1.0 took the first); a `{` outside the part taken; `true` or `false` where the enum lists `1` or `0`; a comma with no value before it (`{,}`, `[1,,]`), which 1.0 removed. A comma inside a string is no longer touched by the repair. One kind of reply that 1.0 refused only because it misread it now passes: a valid object with `{`, `}`, `[`, `]`, `,}` or fence marks inside a string.
 
 The three JSON outcomes map to the three exit codes: **valid (0)** hand downstream — run with `--value` and the checked object is printed as one line of JSON on standard output, so you use exactly the object that was read instead of parsing the raw text again (all of it, including fields the schema does not name); **invalid (1)** the caller re-asks with the specific error as feedback ("field `confidence` must be 0–100; you returned 150") up to a bounded number of retries; **input error (2)** a file is missing or the schema cannot be applied — a wiring problem, not a model one.
 

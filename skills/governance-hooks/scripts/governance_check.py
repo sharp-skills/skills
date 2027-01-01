@@ -206,9 +206,10 @@ def forms(pattern: str) -> tuple:
 def check_no_touch(path: str, zone: dict, root: Path) -> str | None:
     """A path fits a no-touch rule as it fits any glob (the whole path, or the file name alone); the
     rule also covers the folder it names and what is under it: `migrations/*` protects `migrations`,
-    and `config` protects `config/app.json`."""
+    and `config` protects `config/app.json`. A rule without a `/` is a name that fits in a folder
+    further down too, so `vendor` also protects `sub/vendor/x.py`."""
     for form in forms(zone["path"]):
-        ways = (form, re.sub(r"/\*+$", "", form) or form, form.rstrip("/") + "/*")
+        ways = (form, re.sub(r"/\*+$", "", form) or form, form.rstrip("/") + "/*") + (("*/" + form + "/*",) if "/" not in form else ())
         for place in places(path, root, form):
             if any(fnmatch.fnmatchcase(place, way) for way in ways) or fnmatch.fnmatchcase(place.rsplit("/", 1)[-1], form):
                 return no_touch_message(path, zone)
