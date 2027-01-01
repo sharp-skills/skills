@@ -13,9 +13,10 @@ What it maps:
   * tool name                       -> allowlist key
   * inputSchema.required            -> required args
 It deliberately does NOT guess `destructive`. Destructiveness is a policy
-decision (a `bash` tool is only destructive on `rm -rf`, not by name), so the
-extractor emits a `_needs_review` list of side-effecting-sounding tools for a
-human to annotate — it never marks one destructive on its own. Guessing here is
+decision (a `bash` tool is destructive by what it is told to run, not by name),
+so the extractor emits a `_needs_review` list of side-effecting-sounding tools
+for a human to annotate — it never marks one destructive on its own. The list
+comes from name hints only: a tool that is not on it may still be destructive. Guessing here is
 the exact failure the validator exists to prevent.
 
   python3 extract_tools.py mcp-tools.json                 # -> tools.json on stdout
@@ -23,6 +24,11 @@ the exact failure the validator exists to prevent.
 
 Accepts either a raw `tools/list` result (`{"tools": [...]}`) or a full JSON-RPC
 envelope (`{"result": {"tools": [...]}}`).
+
+Of each tool it reads `name` and the `required` list of its input schema, nothing else. Two tools
+with one name are bad input, and so is a tool that carries both `inputSchema` and `input_schema`
+unless the two are the same JSON (key order aside; `1` and `1.0`, `true` and `1` count as
+different): no schema is written. Names are compared as written (`Read` and `read` are two tools).
 
 Exit codes: 0 = schema written, 2 = bad input. Stdlib only, offline.
 """
@@ -45,8 +51,8 @@ TOOLS = S.record({"tools": S.list_of(S.record({"name": S.line}, {"inputSchema": 
 MCP = S.one_of(S.record({"result": TOOLS}, open=True), TOOLS)
 
 # A general executor is destructive by its ARGUMENT, not its name (`bash` running
-# `rm -rf`), so it needs destructive_patterns, not a destructive flag — the exact
-# case the validator's flagship example catches. Kept a separate bucket so the
+# `rm`), so it needs destructive_patterns — or the destructive flag, where one
+# command the patterns miss would be costly. Kept a separate bucket so the
 # hint for the most dangerous tool class is specific, not silent.
 GENERAL_EXECUTOR = re.compile(r"^(bash|sh|shell|zsh|cmd|powershell|pwsh|exec|eval|run_?command|system)$", re.I)
 
@@ -68,9 +74,16 @@ def main() -> int:
     schema: dict[str, dict] = {}
     executors: list[str] = []
     side_effecting: list[str] = []
-    for t in tools:
+    for n, t in enumerate(tools, 1):
         name = t["name"]
-        schema[name] = {"required": t.get("inputSchema", t.get("input_schema", {})).get("required", [])}
+        if name in schema:
+            raise S.Damaged(f"{args.mcp}: tools: item {n}: a second tool is named {name!r} — "
+                            f"one entry cannot stand for both, so no schema is written")
+        given = [t[key] for key in ("inputSchema", "input_schema") if key in t]
+        if len({json.dumps(one, sort_keys=True) for one in given}) > 1:     # as written: true is not 1
+            raise S.Damaged(f"{args.mcp}: tools: item {n} ({name}): inputSchema and input_schema differ — "
+                            f"which one holds is not known, so no schema is written")
+        schema[name] = {"required": given[0].get("required", []) if given else []}
         if GENERAL_EXECUTOR.match(name):
             executors.append(name)          # dangerous by argument -> destructive_patterns
         elif SIDE_EFFECT_HINT.search(name):
@@ -81,8 +94,10 @@ def main() -> int:
     if executors:
         review["general_executors"] = {
             "note": ("these run arbitrary commands — destructive by ARGUMENT, not "
-                     "name (e.g. bash running 'rm -rf'). Add 'destructive_patterns' "
-                     "to each; the validator matches them on the argument value."),
+                     "name (e.g. bash running 'rm'). Add 'destructive_patterns' to each; "
+                     "the validator tries them on each text in the arguments. Patterns "
+                     "catch the forms listed and nothing else: where one miss is costly, "
+                     "mark the tool 'destructive': true instead, or sandbox it."),
             "tools": sorted(executors),
         }
     if side_effecting:

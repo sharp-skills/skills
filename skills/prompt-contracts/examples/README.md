@@ -13,6 +13,7 @@ sh selftest.sh
 | `config.badwiring.json` | Glob matching nothing fails loudly (F-3) | exit 2 |
 
 The planted defects mirror real incidents from `references/failure-catalog.md`.
+`cases.json` holds at least one case for each row of the table "What this check reads" in SKILL.md (the case names begin with the row: S1 … S7, P1, P2, R1) and for what is listed as NOT READ.
 
 ## Versioning fixtures (`versioning/`, for `prompt_version_check.py`)
 

@@ -31,7 +31,10 @@ an agent-specific field in the envelope and you've coupled all of them to it.
   differ by runtime (e.g. a browser runtime is untrusted; see
   `agent-isolation`). Closed enum, kept equal to the dispatcher's set.
 - **`ts`** — ISO-8601 UTC. Ordering and latency come from it; local wall-clock
-  strings from mixed runtimes are unorderable.
+  strings from mixed runtimes are unorderable. The checker wants
+  `YYYY-MM-DDThh:mm:ss`, an optional fraction, then `Z` or `+00:00`, for a
+  top-level field the schema marks `"format": "date-time"`. This is stricter
+  than JSON Schema, where an offset such as `+03:00` is a valid date-time.
 
 ## Optional fields
 
@@ -49,10 +52,44 @@ The envelope's job is to be identical across runtimes. A validation dependency
 that one runtime has and another lacks quietly reintroduces the exact split the
 envelope exists to remove: an envelope "passes" where the library is installed
 and "fails" where it isn't, or two library versions disagree on a corner. So
-the canonical rules are a few dozen lines of stdlib that you either run directly
-or vendor byte-for-byte into every runtime. The JSON Schema file is the
-*human* spec and the drift anchor for the runtime enum; it is not the runtime
-validator.
+the canonical rules are a small Python script (`envelope_check.py`, which imports
+`strict_read.py`) that you run directly or vendor, both files together, into every
+runtime that has Python 3.9+. A runtime without Python needs a port, or its events
+are checked on arrival. The JSON Schema file is the
+*human* spec, and the checker takes only the parts in the table "What this check
+reads" of SKILL.md from it: `required`, the `runtime` and `pipeline_mode` enums,
+the score bounds, and the `type`, `enum` and format `date-time` of a top-level
+field. It is not a JSON Schema validator. A keyword outside the table (`minLength`,
+`pattern`, `additionalProperties`, `$ref`, `oneOf`, anything nested) is not
+applied; the output names each one it met on the `Not checked:` line, and a keyword
+misspelt in the schema (`formt`) shows there too. A field named in `required` must
+be non-empty text, whatever `type` the schema gives it. A `type` name that JSON
+Schema does not have, a `format` that is not text or an `enum` that is not a list
+is bad input.
+
+## The whole schema: run a validator beside it
+
+When you need the rest of your schema applied, run a real validator over the
+recorded events, in CI or wherever its library is installed. With
+python-jsonschema (`pip install jsonschema`):
+
+```python
+import json
+from jsonschema import Draft7Validator
+
+schema = json.load(open("envelope.schema.json"))
+validator = Draft7Validator(schema)     # the class of the draft your schema names in "$schema"
+for number, line in enumerate(open("run.jsonl"), 1):
+    if line.strip():
+        for error in validator.iter_errors(json.loads(line)):
+            print(f"line {number}: {error.message}")
+```
+
+Two differences to know. By default python-jsonschema does not check `format` at
+all; pass `format_checker=Draft7Validator.FORMAT_CHECKER` to switch it on, and
+`date-time` then needs an extra package (`pip install "jsonschema[format]"`).
+And it accepts any offset in a date-time; the UTC rule is this checker's own,
+so keep `envelope_check.py` for it.
 
 ## `additionalProperties: true` on purpose
 

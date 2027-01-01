@@ -1,38 +1,38 @@
 #!/usr/bin/env python3
-"""Lint an agent's persistent memory store for the four ways memory rots.
+"""Lint an agent's persistent memory store: a closed list of checks for the four ways memory rots.
 
-Agent memory is seductive: write a fact once, recall it forever. But memory that
-isn't maintained becomes a liability — it goes stale and misleads, it grows
-without bound and drowns recall, it quietly accumulates secrets that then leak
-into every context that reads it, and it absorbs attacker-authored "facts" that
-later get trusted. This check enforces hygiene over a memory store so recall
-stays trustworthy.
+This is a READ-ONLY lint of a finished JSON file in the shape below. It reports;
+it does not block a write, expire, retire or change anything. A gate at write
+time is yours to build (see the reference); this file's rules are a start.
 
-Checks per entry (and over the store):
+What it reads is a closed list: the table "What this check reads" in SKILL.md,
+one case in examples/cases.json per row. In short, per entry:
 
-  1. PROVENANCE — every entry records where it came from (a source / trace id).
-     A fact with no origin can't be trusted, audited, or retired on cause.
+  1. PROVENANCE: `source` is there and not blank. What it says is not verified.
 
-  2. FRESHNESS  — every entry carries a timestamp, and an entry older than the
-     max age without an update is flagged for review. Memory is point-in-time;
-     an un-reviewed old fact is asserted as current and misleads.
+  2. FRESHNESS: `updated` (or, if that is absent or empty, `created`) is a date
+     in one of the forms of DATE below, not older than --max-age-days and not
+     more than a day in the future. A date in another form is reported as not
+     read. There is one limit for the whole store.
 
-  3. NO SECRETS — no entry contains a credential or obvious PII. Memory is read
-     into many contexts with little scoping, so a secret in memory is a secret
-     leaked widely. Keep secrets in a vault, references in memory.
+  3. KNOWN SECRET FORMATS: the forms in SECRETS, a long mixed string and an
+     e-mail address, searched in each field name and each text or number value
+     of the entry, nested ones too. Nothing else is searched for, so a clean run
+     says "no listed secret form found", not that there is no secret.
 
-  4. NO POISON  — an entry sourced from untrusted content may not be marked as
-     an authoritative fact. Untrusted input recorded as fact is how a prompt
-     injection becomes permanent (pairs with agent-isolation).
+  4. TRUST LABELS: an entry whose type is not `note`, `project` or `reference`
+     must carry the trust label `verified` or `trusted`. The label is the
+     writer's own word: whether the content was verified is not checked.
 
-Store-level: exact-duplicate text and a total-size cap catch unbounded growth.
+Store-level: two entries with the same text, and more entries than --max-entries.
 
 Store shape (store.json):
   {"entries": [
      {"id": "u1", "text": "...", "updated": "2026-06-01T00:00:00Z",
       "source": "trace-abc", "trust": "verified", "type": "fact"}]}
 
-Exit codes: 0 = memory is healthy, 1 = violations, 2 = bad input. Stdlib only.
+Exit codes: 0 = none of these checks found anything, 1 = violations,
+2 = bad input. Stdlib only.
 """
 
 from __future__ import annotations
@@ -40,7 +40,8 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 import strict_read as S
 
@@ -53,27 +54,82 @@ STORE = S.one_of(S.record({"entries": S.list_of(ENTRY)}, open=True), S.list_of(E
 MAX_AGE_DAYS = S.whole(0)
 MAX_ENTRIES = S.whole(0)
 
+# The date forms that are read, and no others: `2026-06-01`, or a date, a `T` or one blank, and a time
+# `12:00` or `12:00:00` with an optional fraction of a second, then nothing (read as UTC), `Z` or an
+# offset `+02:00`. Spelt out here and not left to datetime.fromisoformat, which reads more forms on a
+# newer Python than on an older one.
+DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})"
+                  r"(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,6})[0-9]*)?)?(Z|[+-][0-9]{2}:[0-9]{2})?)?")
+
+# Known forms only. Prefixes are the ones the vendors document: GitHub (ghp_, github_pat_, gho_, ghu_,
+# ghs_, ghr_), Slack (xoxb-, xoxp-, xapp-, xwfp-), Stripe secret keys (sk_ and rk_; pk_ is
+# publishable), AWS access key ids (AKIA, ASIA). The rest are shapes: a PEM private key, a JSON Web
+# Token, a URL with user:password, `keyword: value`, and (below) a long mixed string. Add your own.
 SECRETS = [
-    (re.compile(r"\bsk-[A-Za-z0-9]{16,}"), "API key (sk-...)"),
-    (re.compile(r"\bghp_[A-Za-z0-9]{20,}"), "GitHub token (ghp_...)"),
-    (re.compile(r"\bAKIA[0-9A-Z]{12,}"), "AWS access key"),
-    (re.compile(r"-----BEGIN (?:RSA |EC )?PRIVATE KEY-----"), "private key"),
-    (re.compile(r"(?i)\bpassword\s*[:=]\s*\S+"), "inline password"),
-    (re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"), "email address (PII)"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), "API key (sk-...)"),
+    (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"), "GitHub token"),
+    (re.compile(r"\b(?:xox[bp]|xapp|xwfp)-[A-Za-z0-9-]{10,}"), "Slack token"),
+    (re.compile(r"\b[sr]k_(?:org_)?(?:live|test)_[A-Za-z0-9]{8,}"), "Stripe secret key"),
+    (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{12,}"), "AWS access key"),
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"), "private key"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*"), "JSON Web Token"),
+    (re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@"), "URL with a password"),
+    (re.compile(r"(?i)\b(?:password|passwd|pwd|passphrase|secret|token|api[_ -]?key|access[_ -]?key|secret[_ -]?key)"
+                r"\b[\"']?\s*[:=]\s*\S+"), "inline password or key (`keyword: value`)"),
+    (re.compile(r"(?i)\b(?:password|passwd|pwd|passphrase)\s+is\s+(?=\S*[0-9!@#$%^&*])\S+"), "inline password"),
+    (re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"), "e-mail address"),
 ]
+RUN = re.compile(r"[A-Za-z0-9_-]{32,}")
+LONG_MIXED = "long random-looking string (possible key)"
+TRUSTED = ("verified", "trusted")
 UNTRUSTED = {"untrusted", "web", "inbound", "external"}
 AUTHORITATIVE = {"fact", "rule", "policy"}
+NOT_AUTHORITATIVE = {"note", "project", "reference"}
+EXTERNAL = re.compile(r"(?i)\b(?:https?://|www\.)")
 
 
-def parse_ts(v) -> "datetime | None":
-    if not v or not v.strip():
+def long_mixed(value: str) -> bool:
+    """32 or more letters, digits, - or _ in a row, with a capital, a small letter and a digit among
+    them. Catches key formats that are not listed; also some harmless ids, which a person can wave on."""
+    return any(re.search("[a-z]", r) and re.search("[A-Z]", r) and re.search("[0-9]", r) for r in RUN.findall(value))
+
+
+def texts(value, where="", name=""):
+    """(where it stands, the text to search) for each field name and each text or number inside an
+    entry: the entry is open, so a secret can sit in `source`, in a field this lint does not know, or
+    deeper. true, false and null hold nothing to search; the name of their field is still searched."""
+    if isinstance(value, bool) or value is None:
+        return
+    if isinstance(value, (str, int, float)):
+        # Searched together with the whole name of its field, so `"password": "..."` reads like
+        # `password: ...`.
+        yield where, f"{name}: {value}" if where else str(value)
+    elif isinstance(value, dict):
+        for key, inner in value.items():
+            inside = f"{where}.{key}" if where else key
+            yield inside, key
+            yield from texts(inner, inside, key)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from texts(inner, where, name)
+
+
+def parse_ts(v: Optional[str]) -> Optional[datetime]:
+    """The moment a date in one of the forms of DATE names; None for anything else, and for a date
+    that does not exist (30 February, 25 o'clock). Blanks around it are ignored; of a fraction of a
+    second, six digits are used."""
+    m = DATE.fullmatch(v.strip()) if v else None
+    if not m:
         return None
-    s = v.strip().replace("Z", "+00:00")
+    year, month, day, hour, minute, second, fraction, zone = m.groups()
+    offset = timedelta(0)
+    if zone and zone != "Z":
+        offset = timedelta(hours=int(zone[1:3]), minutes=int(zone[4:6])) * (-1 if zone[0] == "-" else 1)
     try:
-        dt = datetime.fromisoformat(s)
-    except ValueError:
+        return datetime(int(year), int(month), int(day), int(hour or 0), int(minute or 0), int(second or 0),
+                        int((fraction or "").ljust(6, "0")), timezone(offset)).astimezone(timezone.utc)
+    except (ValueError, OverflowError):  # no such day or hour, or outside the years 1 to 9999 in UTC
         return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 def main() -> int:
@@ -89,7 +145,8 @@ def main() -> int:
 
     now = parse_ts(args.now) if args.now else datetime.now(timezone.utc)
     if now is None:
-        raise S.Damaged(f"--now: not a valid ISO timestamp: {args.now!r}")
+        raise S.Damaged(f"--now: not a valid ISO timestamp: {args.now!r} (forms read: 2026-06-01, "
+                        f"2026-06-01T12:00:00, with Z or +02:00 after the time)")
 
     violations: list[str] = []
     seen: dict[str, str] = {}
@@ -103,27 +160,53 @@ def main() -> int:
             violations.append(f"{eid}: no 'source' — a fact with no origin can't be trusted or retired on cause")
 
         # 2. freshness
-        ts = parse_ts(e.get("updated") or e.get("created"))
+        stamp = e.get("updated") or e.get("created")
+        ts = parse_ts(stamp)
         if ts is None:
-            violations.append(f"{eid}: no valid 'updated'/'created' timestamp — staleness can't be assessed")
+            shown = f" ({stamp.strip()[:40]!r} is not in a form this lint reads)" if stamp and stamp.strip() else ""
+            violations.append(f"{eid}: no valid 'updated'/'created' timestamp{shown} — staleness can't be assessed")
         else:
-            age = (now - ts).days
-            if age > args.max_age_days:
-                violations.append(f"{eid}: {age}d old (> {args.max_age_days}d) and un-reviewed — re-verify or retire")
+            # Compared as exact spans of time: 36 hours is more than 1 day. Only the figure shown is rounded.
+            age = now - ts
+            if -age > timedelta(days=1):
+                violations.append(f"{eid}: dated {-age.total_seconds() / 86400:.1f}d in the future — "
+                                  f"the date cannot be right, so its age is unknown")
+            elif age > timedelta(days=args.max_age_days):
+                violations.append(f"{eid}: {age.total_seconds() / 86400:.1f}d old (> {args.max_age_days}d) "
+                                  f"and un-reviewed — re-verify or retire")
 
-        # 3. no secrets / PII
-        for rx, label in SECRETS:
-            if rx.search(text):
-                violations.append(f"{eid}: contains {label} — keep secrets in a vault, a reference in memory")
-                break
+        # 3. the listed secret forms and e-mail addresses, in each field name and each text or number
+        found: list[str] = []
+        for where, value in texts(e):
+            labels = [label for rx, label in SECRETS if rx.search(value)]
+            if long_mixed(value) and not any("key" in label or "oken" in label for label in labels):
+                labels.append(LONG_MIXED)
+            for label in labels:
+                hit = f"{label} in '{where}'"
+                if hit not in found:
+                    found.append(hit)
+        if found:
+            violations.append(f"{eid}: contains {', '.join(found)} — keep secrets in a vault, a reference in memory")
 
-        # 4. no poison (untrusted recorded as authoritative)
-        trust = e.get("trust", "").lower()
+        # 4. trust labels: what may steer behaviour needs a label known as trusted
+        trust = e.get("trust", "").lower()  # letter case aside, a label is known only exactly as written
         etype = e.get("type", "").lower()
-        if trust in UNTRUSTED and etype in AUTHORITATIVE:
-            violations.append(
-                f"{eid}: sourced from {trust!r} but stored as {etype!r} — untrusted "
-                f"content must not be recorded as an authoritative fact")
+        if etype not in NOT_AUTHORITATIVE and trust not in TRUSTED:
+            known = "/".join(TRUSTED)
+            kind = f"stored as {etype!r}" if etype in AUTHORITATIVE else (
+                f"type {etype!r} is not one this lint knows, so it is treated as a fact," if etype else
+                "has no 'type', so it is treated as a fact,")
+            external = " (its source is a URL)" if EXTERNAL.search(e.get("source", "")) else ""
+            if trust in UNTRUSTED:
+                violations.append(
+                    f"{eid}: sourced from {trust!r} but {kind} — untrusted "
+                    f"content must not be recorded as an authoritative fact")
+            elif trust:
+                violations.append(f"{eid}: {kind} but its trust label {trust!r} is not a known trusted label "
+                                  f"({known}){external} — unknown labels are reported, not accepted")
+            else:
+                violations.append(f"{eid}: {kind} but has no 'trust' label{external} — "
+                                  f"label it {known} after checking, or type it 'note'")
 
         # store-level: exact duplicate
         norm = " ".join(text.split()).lower()
@@ -143,8 +226,13 @@ def main() -> int:
         for v in violations:
             print(f"  ✗ {v}", file=sys.stderr)
         return 1
-    print("✅ Memory is healthy: every entry has provenance, is fresh, secret-free, "
-          "and untrusted content isn't stored as fact.")
+    if not entries:
+        print("The store has no entries: nothing was checked.")
+        return 0
+    print("✅ No violations: each entry has a source and a date within the limit, no listed secret form "
+          "or e-mail address was found, and each entry that is not a note, project or reference carries "
+          "a trusted label. Only the forms listed under \"What this check reads\" in SKILL.md are read: "
+          "a secret in another form is not seen, and a label is the writer's own word.")
     return 0
 
 

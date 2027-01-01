@@ -15,7 +15,9 @@ blob is suspect and you either keep a lie or lose the rest.
 Types earn different treatment:
 
 - **fact / rule / policy** — authoritative; may steer behavior. Only verified
-  sources may be this type (that's the poison check).
+  sources may be this type. The lint checks the label for this (`trust` must be
+  `verified` or `trusted`), not the verification itself; a type it does not
+  know, or no type, is treated like a fact.
 - **project** — ongoing-work state; expires fast, review often.
 - **reference** — a pointer to an external source of truth (a dashboard, a
   vault path, a ticket). This is where a secret's *location* lives — never its
@@ -36,7 +38,9 @@ a forcing function for this distillation.
 ## Gate at write time
 
 The highest-leverage place to run these rules is the moment an entry is *written*,
-not a nightly audit:
+not a nightly audit. The shipped script is only the audit: it reads a finished
+store and changes nothing. The gate below is yours to build into the code that
+writes memory:
 
 - **No source → refuse.** Make provenance mandatory at write; it's trivial then
   and impossible to reconstruct later.
@@ -56,10 +60,15 @@ what predates the gate, and to catch freshness (which only accrues with time).
 An old entry is not wrong — it is *unreviewed*. The danger is asserting a
 then-checked fact as if it were now-checked. So freshness is a review trigger,
 not a delete trigger: past the max age, the entry is surfaced for
-re-verification. Re-verify → bump the timestamp; can't re-verify → retire. Tune
+re-verification (the lint reports it; re-verifying and retiring are done by you).
+The lint reads a date only in the forms of rows M2–M4 of the table in SKILL.md
+(`2026-06-01`, `2026-06-01T12:00:00Z`, `2026-06-01 12:00:00+02:00`); a date in
+another form is reported as not read, so its age is not judged in silence.
+Re-verify → bump the timestamp; can't re-verify → retire. Tune
 `--max-age-days` to how fast your domain moves: infrastructure facts (regions,
-endpoints) age in weeks; a user's stable preference ages in a year. If entries
-vary widely, store a per-type max age and lint against it.
+endpoints) age in weeks; a user's stable preference ages in a year. The lint
+has one limit for the whole store; if entries vary widely, run it per group of
+entries with its own limit.
 
 ## Secrets and PII: memory is not a vault
 
@@ -67,9 +76,15 @@ Memory's whole design — durable, auto-recalled, low-scoped — is the opposite
 what a secret needs. A token written to memory is read into every future context
 that recalls around it, logged wherever memory is logged, and copied wherever the
 store is backed up. The rule is absolute: **the secret lives in a vault; memory
-holds a reference.** The lint's secret patterns (API keys, tokens, private keys,
-inline passwords) are a floor — add your own formats — and it flags email
-addresses as a PII signal worth a human look before persisting.
+holds a reference.** The lint's secret patterns are a list of known forms and a
+floor, not a proof: vendor key prefixes as their own documentation gives them
+(GitHub, Slack, Stripe, AWS access key ids, `sk-` keys), PEM private keys, JSON
+Web Tokens, URLs with a password, `keyword: value` pairs and long random-looking
+strings (rows M8–M18 of the table "What this check reads" in SKILL.md). They
+are searched in each field name and each text or number value of an entry. A
+secret in any other form passes, so add your own formats. E-mail addresses are
+flagged as the one personal-data signal; phone, card and ID numbers are not
+searched for.
 
 ## Poison: the injection that outlives the page
 

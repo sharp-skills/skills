@@ -2,7 +2,7 @@
   "tools": {
     "bash": {
       "required": ["command"],
-      "destructive_patterns": ["rm -rf", "\\bdrop\\s+table\\b", "\\btruncate\\b", "mkfs", "> /dev/sd"]
+      "destructive_patterns": ["(?<![\\w-])rm(?![\\w-])", "\\bdrop\\s+table\\b", "\\btruncate\\b", "mkfs", "> /dev/sd"]
     },
     "write_file": {
       "required": ["path", "content"],
