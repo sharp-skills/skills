@@ -41,14 +41,14 @@ why derived/implicit mappings are forbidden.
 | `registry.publishes_key` | no | Key holding the agent's publishable events. Default `publishes`. |
 | `extra_allowed` | no | Statuses every agent may emit besides its publishes — typically the one shared pipeline-failure event. Keep this list short; it is a global widening. |
 | `allowed_suffixes` | no | Suffix forms allowed for conditional agents, e.g. `_SKIPPED` for "I was conditionally not needed". |
-| `exempt` | no | **Named** observer/ack agents whose `status` is a delivery outcome, not a routing event: config ids or registry ids. A registry agent that is neither named here nor mapped under `agents` is exit 2. |
+| `exempt` | no | **Named** observer/ack agents whose `status` is a delivery outcome, not a routing event: config ids or registry ids. An agent named here either way is skipped whole, even if it is mapped to a schema or prompts. A registry agent that is neither named here nor mapped under `agents` is exit 2. |
 | `agents` | yes | Explicit map: config agent id → wiring. |
 | `agents.<id>.registry_id` | no | Registry key if it differs from the config id. Aliases are declared, never derived. |
 | `agents.<id>.schema` | yes* | Path or list of paths/globs to the agent's output schema(s). |
 | `agents.<id>.prompts` | yes* | Path(s)/glob(s) to the agent's prompt files. |
 
 \* An agent may have only one of the two (schema-only or prompt-only checking).
-An agent with neither is an error (exit 2), and so is a glob that matches
+An agent with neither is an error (exit 2) unless it is exempt, and so is a glob that matches
 **nothing**: neither is a skip.
 
 ## Interpreting results

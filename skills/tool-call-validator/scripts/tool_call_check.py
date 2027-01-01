@@ -9,18 +9,22 @@ anything by itself: the harness that runs it must refuse to dispatch on exit 1 o
 
   1. UNKNOWN     — the tool isn't in the allowed schema (typo or hallucinated
                    tool). Never dispatch to a tool you didn't declare.
-  2. ARGS        — a required argument is missing or empty (null, "", [], {}),
+  2. ARGS        — a required argument is missing or empty (null, "", [], {},
+                   or a list or object holding only those),
                    or an argument holds one of the listed placeholder forms: a
-                   whole value in angle brackets (`<path>`), the words `TODO`,
-                   `FIXME`, `assumed`, `xxx`, or `your-...-here`. Values inside
-                   lists and objects are looked at too. Other placeholders are
-                   not recognised, and real text that uses one of these words is
-                   reported as well.
+                   whole text in angle brackets (`<path>`), the words `TODO`,
+                   `FIXME`, `assumed`, `xxx`, `your-...-here`, or a blank text.
+                   Every text inside lists and objects, keys too, is looked at, so an
+                   empty text anywhere in the arguments is reported, also where
+                   it was meant. Other placeholders are not recognised, and real
+                   text that uses one of these words is reported as well. A null
+                   is reported only in a required argument.
   3. DESTRUCTIVE — the tool is marked `destructive`, or the call's arguments
                    match one of the tool's `destructive_patterns`, and the call
                    is not approved. Patterns are tried, ignoring case, on every
-                   text in the arguments however deep (keys and numbers too)
-                   and on all the values joined by spaces, so a command given
+                   value in the arguments however deep (keys of objects,
+                   numbers, true and false too; not null) and on all the values
+                   joined by spaces, so a command given
                    in parts (["rm", "-rf", "data"]) is seen as one line.
                    A pattern list catches the forms it lists and nothing else:
                    `rm -rf` misses `rm -fr`; no list covers `find -delete`, a
@@ -77,13 +81,13 @@ def canon(tool: str, args: dict) -> str:
 
 
 def leaves(value, keys: bool = True) -> list[str]:
-    """Every text inside an argument, however deep, in order: values, keys of objects if `keys`,
-    and numbers as written. true, false and null carry no text."""
+    """Every value inside an argument as text, however deep, in order: texts, keys of objects if
+    `keys`, and numbers, true and false as JSON writes them. Only null carries no text."""
     if isinstance(value, str):
         return [value]
-    if isinstance(value, bool) or value is None:
+    if value is None:
         return []
-    if isinstance(value, (int, float)):
+    if isinstance(value, (bool, int, float)):
         return [json.dumps(value)]
     if isinstance(value, dict):
         return [t for k, v in value.items() for t in ([k] if keys else []) + leaves(v, keys)]
@@ -93,11 +97,16 @@ def leaves(value, keys: bool = True) -> list[str]:
 
 
 def placeholder(value) -> bool:
-    """A listed placeholder form in the argument: the value itself, or a text nested in it. A blank
-    text counts only as the value itself: inside a list or an object an empty text is ordinary."""
-    if isinstance(value, str):
-        return bool(PLACEHOLDER.search(value))
-    return any(t.strip() and PLACEHOLDER.search(t) for t in leaves(value, keys=False))
+    """A listed placeholder form in the argument: the value itself or any text nested in it, keys of
+    objects too; a blank text included wherever it stands."""
+    return any(PLACEHOLDER.search(t) for t in leaves(value))
+
+
+def hollow(value) -> bool:
+    """Nothing in it: null, or a list or object that holds only such things. ("" is a placeholder.)"""
+    if isinstance(value, dict):
+        value = list(value.values())
+    return value is None or (isinstance(value, list) and all(hollow(v) for v in value))
 
 
 def main() -> int:
@@ -131,7 +140,7 @@ def main() -> int:
         for req in spec.get("required", []):
             if req not in cargs:
                 violations.append(f"call {i} [{tool}]: missing required arg {req!r}")
-            elif cargs[req] is None or cargs[req] == [] or cargs[req] == {}:
+            elif hollow(cargs[req]):
                 violations.append(f"call {i} [{tool}]: required arg {req!r} is empty")
         for k, v in cargs.items():
             if placeholder(v):

@@ -12,24 +12,45 @@ must be a registry-published event of that agent, an allowed suffix form (e.g.
 *_SKIPPED), or a globally allowed value (e.g. PIPELINE_FAILED).
 
 What is read:
-  schemas   `enum` and `const` of `properties.status`, in the schema itself and in
-            every part that applies to the same output: `$ref` (inside the file, or
-            to another file by relative path), `$defs`/`definitions`, `anyOf`,
-            `oneOf`, `allOf`, `if`/`then`/`else`, `dependentSchemas`. Statuses under
-            `not` are not offered and not collected. A reference that cannot be
-            followed (a URL, `$dynamicRef`, `$recursiveRef`) is reported as NOT
-            CHECKED and the run ends with exit 2: it is never passed.
-  prompts   a text search, not an understanding of the prompt. Known written forms:
-            the word `status` (plain, quoted, in backticks or bold), then `:` or `=`
-            and a quoted name in any case ("status": "success"), or then `:`, `=`,
-            `->`, to, is, of, as, be, must be, with or nothing and a name in CAPITALS
-            of two letters or more (status: SUCCESS, Set status to SUCCESS,
-            **status**: `OK`, status must be one of A_DONE, B_DONE). Alternatives
-            after `|`, `/`, "or" or a comma are read too ("A" | "B", "A|B"). A quoted
-            value after `status:` that is not a name (a placeholder, a phrase) is
-            listed for you to look at. A status written any other way is not seen:
-            unquoted lower case (status: success), a name on another line, a status
-            described in words.
+  schemas   every value of `enum` and `const` of the `status` property, in the
+            schema itself and in every part that applies to the same output: `$ref`
+            (inside the file, or to another file by relative path),
+            `$defs`/`definitions`, `anyOf`, `oneOf`, `allOf`, `if`/`then`/`else`,
+            `dependentSchemas`, a `patternProperties` pattern that matches "status",
+            `additionalProperties`/`unevaluatedProperties` where `status` is not a
+            listed property, and an `enum`/`const` of whole outputs. A value that is
+            not text (null, a number, true) is a violation: it cannot be a routing
+            event. Statuses under `not` are not offered and not collected. A
+            reference that cannot be followed (a URL, an anchor, `$dynamicRef`,
+            `$recursiveRef`) is reported as NOT CHECKED and the run ends with exit
+            2: it is never passed. Not read: schemas of array items, and statuses
+            inside other properties.
+  prompts   a text search, not an understanding of the prompt. It reads a list of
+            values after the word `status` (plain, quoted, in backticks, bold or
+            _status_):
+              after `:` or `=`      a quoted value, whatever is between the quotes
+                                    ("status": "success"), or a word that begins
+                                    with two CAPITALS (status: SUCCESS);
+              after `->`, to, is, of, as, be, must be (should, will, may, can), or
+              directly              a word that begins with two CAPITALS, bare or
+                                    quoted (Set status to SUCCESS, status `OK`).
+            "one of", "either", "any of" may stand before the list. The list goes on
+            after `|`, `/`, "or" or a comma ("A" | "B", A, B or C); inside quotes
+            `|` separates values ("A|B"). After a comma, a value followed by a colon
+            is the next key of an example, not a status. Emphasis marks and the
+            brackets ( [ < around a value are stepped over ([A, B], <A>); a quote
+            that does not close is read to the end of the line. Every value is compared
+            whole: a placeholder ("<one of your events>") or a phrase in quotes is
+            reported like any other status the registry does not list; reword it
+            or name it in `extra_allowed`. Everything the earlier version of this
+            search found (status: or status = and three or more CAPITALS) is still
+            found. NOT seen: a status in unquoted lower case (status: success), a
+            word that does not begin with two capitals (Success), a quoted value
+            that does not begin with two capitals after a word such as "is", a
+            value on another line than `status`, a value after any other word or
+            sign ("and", "else", ";", "{"), a status described in words. The list
+            ends at the first thing that is none of the above, and the rest of the
+            line is not read.
   registry  every agent in it must be mapped under `agents` or named in `exempt`
             (not checked with --agent).
 
@@ -47,6 +68,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import json
 import re
 import sys
 from pathlib import Path
@@ -78,46 +100,50 @@ def registry_shape(agents_path: str, publishes_key: str) -> S.Shape:
 REGISTRY = registry_shape("agents", "publishes")      # as the shipped examples are wired
 
 # The prompt search. A text search for known written forms (listed in the text at the top).
-STATUS_WORD = re.compile(r"""(?<![A-Za-z0-9_])status(?![A-Za-z0-9_])["'`*]*[ \t]*"""
-                         r"""(?P<link>[:=]|->|→|(?:(?:must|should|will|may|can)[ \t]+be|to|is|of|as|be|with)\b)?"""
+STATUS_WORD = re.compile(r"""(?<![A-Za-z0-9_])(?:status|_status_)(?![A-Za-z0-9_])["'`*]*[ \t]*"""
+                         r"""(?P<link>[:=]|->|→|(?:(?:must|should|will|may|can)[ \t]+be|to|is|of|as|be)\b)?"""
                          r"""[ \t]*(?:(?:one of|either|any of)\b:?[ \t]*)?""", re.IGNORECASE)
-STATUS_VALUE = re.compile(r"""[*]*(?:(?P<q>["'`])(?P<quoted>[^"'`\n]*)(?P=q)|(?P<bare>[A-Z][A-Z0-9_]+)(?![A-Za-z0-9_]))[*]*""")
+# A value: whatever stands between two quotes of one kind (to the end of the line, if the quote does
+# not close), or a word that begins with two capitals. The word is taken to its end (letters, digits,
+# _ . -), so that nothing is cut off it. Emphasis marks and brackets around a value are stepped over.
+STATUS_VALUE = re.compile(r"""[*_\[(<]*(?:(?P<q>["'`])(?P<quoted>(?:(?!(?P=q))[^\n])*)(?:(?P=q)|$)"""
+                          r"""|(?P<bare>[A-Z][A-Z0-9_][A-Za-z0-9_.-]*))[*\])>]*""", re.MULTILINE)
 STATUS_MORE = re.compile(r"""[ \t]*(?:(?P<comma>,)(?:[ \t]*or\b)?|\||/|\bor\b)[ \t]*""")
-STATUS_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*\Z")
-STATUS_CAPS = re.compile(r"[A-Z][A-Z0-9_]+\Z")
+TWO_CAPITALS = re.compile(r"[A-Z][A-Z0-9_]")
+# What this search read at the start of this skill; kept, so that nothing found then is missed now.
+EARLIER_FORM = re.compile(r"""["']?status["']?\s*[:=]\s*["']?([A-Z][A-Z0-9_]{2,})["']?""")
 
 
-def prompt_statuses(text: str) -> tuple:
-    """(names, unread): the status names the text writes in a known form, and the quoted values after
-    `status:` that are not a name (a placeholder, a phrase), as (line number, value)."""
-    names, unread = set(), []
+def prompt_statuses(text: str) -> set:
+    """The status values the text writes in a known form, each one whole."""
+    values = {found.group(1) for found in EARLIER_FORM.finditer(text)}
     for found in STATUS_WORD.finditer(text):
         key_value = found.group("link") in (":", "=")
         at, after_comma = found.end(), False
         while True:
             value = STATUS_VALUE.match(text, at)
-            # After a comma only a bare or backticked name goes on the list: `"status": "A", "confidence": 82`.
-            if not value or (after_comma and value.group("q") in ('"', "'")):
+            if not value:
+                break
+            # `"status": "A", "confidence": 82`: after a comma, what a colon follows is the next key.
+            if after_comma and re.match(r"[ \t]*:", text[value.end():]):
                 break
             if value.group("bare"):
-                names.add(value.group("bare"))
+                values.add(value.group("bare").rstrip(".-_"))
+            elif key_value or TWO_CAPITALS.match(value.group("quoted").lstrip()):
+                values.update(piece.strip() for piece in value.group("quoted").split("|"))
             else:
-                for piece in value.group("quoted").split("|"):
-                    piece = piece.strip()
-                    if STATUS_CAPS.match(piece) or (key_value and STATUS_NAME.match(piece)):
-                        names.add(piece)
-                    elif key_value and piece:
-                        unread.append((text.count("\n", 0, found.start()) + 1, piece))
+                break       # a quoted phrase after a word such as "is": not a form this search reads
             more = STATUS_MORE.match(text, value.end())
             if not more:
                 break
             at, after_comma = more.end(), bool(more.group("comma"))
-    return names, unread
+    return values
 
 
 SAME_OUTPUT_LISTS = ("oneOf", "anyOf", "allOf")
 SAME_OUTPUT_PARTS = ("if", "then", "else")
 SAME_OUTPUT_MAPS = ("definitions", "$defs", "dependentSchemas")
+OTHER_PROPERTIES = ("additionalProperties", "unevaluatedProperties")
 NOT_FOLLOWED = ("$dynamicRef", "$recursiveRef")
 
 
@@ -128,6 +154,7 @@ class SchemaWalk:
 
     def __init__(self) -> None:
         self.found: set = set()
+        self.not_text: set = set()      # values that are not text, as they are written in JSON
         self.unchecked: list = []
         self.seen: set = set()
         self.docs: dict = {}
@@ -167,6 +194,14 @@ class SchemaWalk:
                 raise S.Damaged(f"{where}$ref {ref!r}: points to nothing in {to.name}")
         return node, to, pointer
 
+    def listed(self, values: list) -> None:
+        """Every listed value counts: text as a status name, anything else as a value that is not text."""
+        for v in values:
+            if isinstance(v, str):
+                self.found.add(v)
+            else:
+                self.not_text.add(json.dumps(v, ensure_ascii=False, sort_keys=True)[:80])
+
     def values(self, status: object, path: Path, where: str, depth: int = 0) -> None:
         """The names a `status` schema lists: its own enum/const and those of the parts it is built from."""
         if isinstance(status, bool):
@@ -176,8 +211,7 @@ class SchemaWalk:
         if depth > 50:
             self.unchecked.append(f"{where}: nested or self-referring too deep; not read to its end")
             return
-        listed = self.part(status, "enum", list, where) + ([status["const"]] if "const" in status else [])
-        self.found.update(v for v in listed if isinstance(v, str))
+        self.listed(self.part(status, "enum", list, where) + ([status["const"]] if "const" in status else []))
         for key in SAME_OUTPUT_LISTS:
             for i, sub in enumerate(self.part(status, key, list, where)):
                 self.values(sub, path, f"{where}{key}[{i}].", depth + 1)
@@ -204,6 +238,23 @@ class SchemaWalk:
         properties = self.part(node, "properties", dict, where)
         if "status" in properties:
             self.values(properties["status"], path, where + "properties.status.")
+        by_pattern = False
+        for pattern, sub in self.part(node, "patternProperties", dict, where).items():
+            try:
+                hit = re.search(pattern, "status")
+            except (re.error, RecursionError, OverflowError):
+                self.unchecked.append(f"{where}patternProperties: the pattern {pattern!r} could not be tried on \"status\"")
+                continue
+            if hit:
+                by_pattern = True
+                self.values(sub, path, f"{where}patternProperties.{pattern}.")
+        if "status" not in properties and not by_pattern:
+            for key in OTHER_PROPERTIES:
+                if key in node:
+                    self.values(node[key], path, f"{where}{key}.")
+        # An enum/const of whole outputs: the status inside each listed output counts.
+        whole = self.part(node, "enum", list, where) + ([node["const"]] if "const" in node else [])
+        self.listed([v["status"] for v in whole if isinstance(v, dict) and "status" in v])
         for key in SAME_OUTPUT_LISTS:
             for i, sub in enumerate(self.part(node, key, list, where)):
                 self.walk(sub, path, f"{where}{key}[{i}].")
@@ -223,10 +274,10 @@ class SchemaWalk:
 
 
 def collect_status_enums(path: Path) -> tuple:
-    """(status names the schema file lists, parts that could not be checked)."""
+    """(status names the schema file lists, listed values that are not text, parts that could not be checked)."""
     walk = SchemaWalk()
     walk.walk(walk.load(path), path, f"{path}: ", at=(str(path.resolve()), ""))
-    return sorted(walk.found), walk.unchecked
+    return sorted(walk.found), sorted(walk.not_text), walk.unchecked
 
 
 def allowed_for(agent: str, publishes: list[str], cfg: dict) -> set[str]:
@@ -281,8 +332,7 @@ def main() -> int:
     violations: list[str] = []
     errors: list[str] = []
     unchecked: list[str] = []
-    unread: list[str] = []
-    checked_schemas = checked_prompts = 0
+    checked_schemas = checked_prompts = checked_agents = exempt_agents = 0
 
     # Every agent of the registry is mapped or named exempt: one that the config leaves out is
     # an agent nobody checks, and is reported, not passed over.
@@ -293,9 +343,11 @@ def main() -> int:
                           f"agents, or name it in exempt")
 
     for agent, wiring in sorted(agent_map.items()):
-        if agent in exempt:
+        if agent in exempt or wiring.get("registry_id", agent) in exempt:
             print(f"  {agent}: exempt (named observer/ack agent)")
+            exempt_agents += 1
             continue
+        checked_agents += 1
         entry = agents_node.get(wiring.get("registry_id", agent))
         if entry is None:
             errors.append(f"{agent}: registry has no entry "
@@ -309,9 +361,13 @@ def main() -> int:
         # 1. schema enums (recursive)
         for sp in expand_files(root, wiring.get("schema", []), "schema",
                                agent, errors):
-            enum, not_followed = collect_status_enums(sp)
+            enum, not_text, not_followed = collect_status_enums(sp)
             unchecked.extend(not_followed)
             checked_schemas += 1
+            for v in not_text:
+                violations.append(
+                    f"{agent}: schema {sp.name} lists a status that is not text: {v} — "
+                    f"a status must be the name of a routing event.")
             for v in enum:
                 if not is_allowed(v, allowed, cfg):
                     violations.append(
@@ -325,23 +381,17 @@ def main() -> int:
                                agent, errors):
             text = S.text_file(pp)
             checked_prompts += 1
-            taught, odd = prompt_statuses(text)
-            unread.extend(f"{pp}: line {line}: {value!r}" for line, value in odd)
-            for v in sorted(taught):
+            for v in sorted(prompt_statuses(text)):
                 if not is_allowed(v, allowed, cfg):
                     violations.append(
                         f"{agent}: prompt {pp.name} teaches status {v!r} "
                         f"(likely inside a worked example) that the registry "
-                        f"forbids — the model imitates examples over rules.")
+                        f"forbids — the model imitates examples over rules. If it is a "
+                        f"placeholder or a phrase, reword it or name it in extra_allowed.")
 
-    print(f"\nChecked {checked_schemas} schema(s), {checked_prompts} prompt "
-          f"file(s) across {len(agent_map)} agent(s); {len(exempt)} exempt.")
+    print(f"\nRead {checked_schemas} schema(s) and {checked_prompts} prompt file(s) of "
+          f"{checked_agents} agent(s); {exempt_agents} agent(s) exempt.")
 
-    if unread:
-        print(f"\n{len(unread)} value(s) after `status:` not read as a status name "
-              f"(a placeholder or a phrase; look at them yourself):")
-        for u in unread:
-            print(f"  ? {u}")
     if errors:
         print(f"\n{len(errors)} wiring error(s):", file=sys.stderr)
         for e in errors:
@@ -359,10 +409,18 @@ def main() -> int:
         return 2
     if violations:
         return 1
-    print("✅ No status outside the registry found in what was read: `status` enum/const of the schemas "
-          "(through $ref, $defs, anyOf/oneOf/allOf, if/then/else) and the prompt files, searched as text "
-          "for the written forms listed in --help. A status written another way is not seen"
-          + ("." if not args.agent else "; with --agent the rest of the registry is not looked at."))
+    if not checked_schemas and not checked_prompts:
+        print("Nothing was read: every agent looked at is exempt.")
+        return 0
+    read = []
+    if checked_schemas:
+        read.append(f"the `status` enum/const of {checked_schemas} schema(s) (through $ref, $defs, "
+                    f"anyOf/oneOf/allOf, if/then/else)")
+    if checked_prompts:
+        read.append(f"{checked_prompts} prompt file(s), searched as text for the written forms listed in "
+                    f"--help; a status written another way is not seen")
+    print("✅ No status outside the registry found in what was read: " + " and ".join(read)
+          + ("." if not args.agent else ". With --agent the rest of the registry is not looked at."))
     return 0
 
 

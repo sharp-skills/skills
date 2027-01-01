@@ -15,9 +15,13 @@ for this task, chosen by task type. Hybrid by design:
     included), regardless of what the classifier said. They match the words
     you list in the config, anywhere in the goal, and nothing else;
   * every route keeps the spine the config gives it;
-  * `--check-registry` walks the scoped event graph: it fails when no
-    terminal event can be reached or an agent in the scope can never start,
-    and lists under `not_decided` what the registry does not let it decide.
+  * `--check-registry` walks the scoped event graph, counting one subscribed
+    event as enough to start an agent: it fails when no terminal event can be
+    reached or an agent in the scope subscribes only to events nobody in the
+    scope publishes, and lists under `not_decided` what the registry does not
+    let it decide (an agent that subscribes to nothing; an agent one of whose
+    events is never published in the scope). Agents that wait for each other
+    in a circle are not found.
 
 Config is data (triage-config.json): spines, groups, templates, keyword and
 force rules. Stdlib only.
@@ -109,7 +113,8 @@ def keyword_template(goal: str, cfg: dict) -> tuple:
     template and the reason. Several matches are not settled by the order of the rules."""
     matched = []
     for template, pattern in cfg.get("template_keywords", []):
-        if template not in matched and re.search(whole_words(pattern), goal, re.IGNORECASE):
+        # The goal in lower case, as before: a rule never matches where the earlier, looser search did not.
+        if template not in matched and re.search(whole_words(pattern), goal.lower(), re.IGNORECASE):
             matched.append(template)
     if len(matched) == 1:
         return matched[0], None
@@ -193,7 +198,7 @@ def check_reachable(scope: set[str], registry: dict, cfg: dict, name: str) -> tu
     if not (available & terminal):
         problems.append(
             f"scope stalls: no terminal event reachable from {sorted(entry)} "
-            f"within the scoped graph — a spine agent is missing")
+            f"within the scoped graph (an agent on the way is outside the scope, or nobody publishes its trigger)")
     not_decided = []
     for a, spec in agents.items():
         subs = set(spec.get("subscribes_to", []))
@@ -229,8 +234,12 @@ def main() -> int:
             for p in problems:
                 print(f"  ✗ {p}", file=sys.stderr)
             return 2
-        result["reachability"] = ("a terminal event is reachable and every agent in the scope can start, "
-                                  "counting one subscribed event as enough to start an agent")
+        # The sentence claims only what the walk showed; what it left open is counted in it.
+        result["reachability"] = (
+            "a terminal event is reachable, counting one subscribed event as enough to start an agent; "
+            + (f"not decided: {len(not_decided)} point(s), listed under not_decided" if not_decided else
+               "on that count every agent in the scope starts, and every event they subscribe to is an "
+               "entry event or published in the scope"))
         result["not_decided"] = not_decided
 
     print(json.dumps(result, indent=2, sort_keys=True))

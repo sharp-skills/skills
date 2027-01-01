@@ -10,12 +10,15 @@ Checks per entry (and over the store):
   1. PROVENANCE: every entry has a non-empty `source`. What the source says is
      not verified.
 
-  2. FRESHNESS: every entry has a readable `updated` (or `created`) date, not
-     older than --max-age-days and not more than a day in the future. There is
-     one limit for the whole store; entries have no expiry of their own.
+  2. FRESHNESS: every entry has a readable `updated` (or, if that is absent or
+     empty, `created`) ISO date that Python's datetime can read, not older than --max-age-days and not more
+     than a day in the future, compared to the second (36 hours is over a
+     1-day limit). A date without a time zone is read as UTC. There is one
+     limit for the whole store; entries have no expiry of their own.
 
-  3. KNOWN SECRET FORMATS: every text value of the entry (not only `text`) is
-     searched for the forms in SECRETS, and for e-mail addresses. That is a
+  3. KNOWN SECRET FORMATS: every text or number of the entry (not only `text`),
+     read together with its field name, is searched for the forms in SECRETS,
+     and for e-mail addresses. That is a
      list of known forms. It can find a secret; it can never show that none is
      there, so a clean run says "no known secret format found".
 
@@ -41,7 +44,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import strict_read as S
 
@@ -90,8 +93,11 @@ def long_mixed(value: str) -> bool:
 def texts(value, where=""):
     """Every text inside an entry, with the field it stands in: the entry is open, so a secret can sit
     in `source`, in a field this lint does not know, or deeper."""
-    if isinstance(value, str):
-        yield where, value
+    if isinstance(value, bool) or value is None:
+        return
+    if isinstance(value, (str, int, float)):
+        # Searched together with the name of its field, so `"password": "..."` reads like `password: ...`.
+        yield where, f"{where.rsplit('.', 1)[-1]}: {value}" if where else str(value)
     elif isinstance(value, dict):
         for key, inner in value.items():
             yield from texts(inner, f"{where}.{key}" if where else str(key))
@@ -142,11 +148,14 @@ def main() -> int:
         if ts is None:
             violations.append(f"{eid}: no valid 'updated'/'created' timestamp — staleness can't be assessed")
         else:
-            age = (now - ts).days
-            if age < -1:
-                violations.append(f"{eid}: dated {-age}d in the future — the date cannot be right, so its age is unknown")
-            elif age > args.max_age_days:
-                violations.append(f"{eid}: {age}d old (> {args.max_age_days}d) and un-reviewed — re-verify or retire")
+            # Compared as exact spans of time: 36 hours is more than 1 day. Only the figure shown is rounded.
+            age = now - ts
+            if -age > timedelta(days=1):
+                violations.append(f"{eid}: dated {-age.total_seconds() / 86400:.1f}d in the future — "
+                                  f"the date cannot be right, so its age is unknown")
+            elif age > timedelta(days=args.max_age_days):
+                violations.append(f"{eid}: {age.total_seconds() / 86400:.1f}d old (> {args.max_age_days}d) "
+                                  f"and un-reviewed — re-verify or retire")
 
         # 3. known secret formats and e-mail addresses, in every text of the entry
         found: list[str] = []
@@ -162,8 +171,8 @@ def main() -> int:
             violations.append(f"{eid}: contains {', '.join(found)} — keep secrets in a vault, a reference in memory")
 
         # 4. trust labels: what may steer behaviour needs a label known as trusted
-        trust = e.get("trust", "").strip().lower()
-        etype = e.get("type", "").strip().lower()
+        trust = e.get("trust", "").lower()  # letter case aside, a label is known only exactly as written
+        etype = e.get("type", "").lower()
         if etype not in NOT_AUTHORITATIVE and trust not in TRUSTED:
             known = "/".join(TRUSTED)
             kind = f"stored as {etype!r}" if etype in AUTHORITATIVE else (
@@ -199,6 +208,9 @@ def main() -> int:
         for v in violations:
             print(f"  ✗ {v}", file=sys.stderr)
         return 1
+    if not entries:
+        print("The store has no entries: nothing was checked.")
+        return 0
     print("✅ No violations: every entry has a source and a date within the limit, no known secret format "
           "or e-mail address was found, and every fact, rule or policy carries a trusted label. "
           "This is a list of known forms and the writer's own labels, not proof that the store is clean.")

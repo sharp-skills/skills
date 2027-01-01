@@ -25,6 +25,9 @@ the exact failure the validator exists to prevent.
 Accepts either a raw `tools/list` result (`{"tools": [...]}`) or a full JSON-RPC
 envelope (`{"result": {"tools": [...]}}`).
 
+Two tools with one name, or a tool whose `inputSchema` and `input_schema` differ, are bad input:
+no schema is written. Names are compared as written (`Read` and `read` are two tools).
+
 Exit codes: 0 = schema written, 2 = bad input. Stdlib only, offline.
 """
 
@@ -69,8 +72,14 @@ def main() -> int:
     schema: dict[str, dict] = {}
     executors: list[str] = []
     side_effecting: list[str] = []
-    for t in tools:
+    for n, t in enumerate(tools, 1):
         name = t["name"]
+        if name in schema:
+            raise S.Damaged(f"{args.mcp}: tools: item {n}: a second tool is named {name!r} — "
+                            f"one entry cannot stand for both, so no schema is written")
+        if "inputSchema" in t and "input_schema" in t and t["inputSchema"] != t["input_schema"]:
+            raise S.Damaged(f"{args.mcp}: tools: item {n} ({name}): inputSchema and input_schema differ — "
+                            f"which one holds is not known, so no schema is written")
         schema[name] = {"required": t.get("inputSchema", t.get("input_schema", {})).get("required", [])}
         if GENERAL_EXECUTOR.match(name):
             executors.append(name)          # dangerous by argument -> destructive_patterns

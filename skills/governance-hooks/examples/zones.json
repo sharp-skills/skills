@@ -6,6 +6,6 @@
     {"path": "**/auth/**",           "reason": "needs a security review"}
   ],
   "secret_globs": [".env", ".env.*", "*credentials*", "id_rsa*"],
-  "secret_cmd_patterns": ["printenv"],
+  "secret_cmd_patterns": ["\\bcat\\b[^|;&]*\\.env\\b", "printenv"],
   "drift_files": ["demo/config/*.json"]
 }

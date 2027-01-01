@@ -13,8 +13,8 @@ that break one of its rules:
      or does not say whose it is
   4. an action, resource or principal that is not one plain name: a wildcard or any
      other character outside letters, digits and . _ - / : @ # and space, a known
-     catch-all word (all, any, ...: a list of known words, not a judgement), or a
-     name that ends in a separator
+     catch-all word (all, any, ...: a list of known words, not a judgement) as the
+     name or as one part of it, a name that ends in a separator, a blank at either end
   5. an `observe` or `propose` grant recorded with side_effect true
   6. an `ask` grant whose review channel is not marked watched
   7. an `expires` date that has passed on the day of the check (--now, default today)
@@ -30,8 +30,8 @@ Usage:
 Exit codes:
   0  none of the listed violations was found
   1  at least one violation
-  2  usage / unreadable / malformed input (never a silent pass): also a date that
-     cannot be read, and two grants for the same (action, resource, principal)
+  2  usage / unreadable / malformed input (never a silent pass): also an `expires`
+     that is not exactly a day written YYYY-MM-DD (a timestamp is not read), and two grants for the same (action, resource, principal)
 
 stdlib only, offline. It inspects the ledger, not the runtime, so any system that
 can emit one JSON object per grant is supported.
@@ -65,14 +65,17 @@ CATCH_ALL = ("all", "any", "anything", "everything", "anyone", "everyone")
 
 
 class _Day(S.Shape):
-    """A date written YYYY-MM-DD, or a timestamp that begins with one; returned as a date."""
+    """A day written YYYY-MM-DD and nothing else; returned as a date. The value is read whole: a
+    timestamp, a blank around it or any other form is refused, not cut down to its first ten signs."""
     def __call__(self, value, place=""):
         S.line(value, place)
-        found = re.match(r"(\d{4}-\d{2}-\d{2})(T\S*)?$", value)
         try:
-            return datetime.date.fromisoformat(found.group(1))
-        except (AttributeError, ValueError):
-            raise S.Damaged("%s: is %r, which is not a date written YYYY-MM-DD" % (place, value[:40])) from None
+            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+                raise ValueError
+            return datetime.date.fromisoformat(value)
+        except ValueError:
+            raise S.Damaged("%s: is %r, which is not a day written YYYY-MM-DD (a time of day is not read)"
+                            % (place, value[:40])) from None
 
 
 DAY = _Day()
@@ -82,7 +85,7 @@ def day_option(text):
     try:
         return DAY(text, "value")
     except S.Damaged:
-        raise argparse.ArgumentTypeError("%r is not a date written YYYY-MM-DD" % text[:40]) from None
+        raise argparse.ArgumentTypeError("%r is not a day written YYYY-MM-DD" % text[:40]) from None
 
 # One grant of the ledger. A ledger may record more per grant (dates, notes), so other keys are left
 # alone; the keys this check reads must be present where required and of these kinds. A verdict
@@ -117,9 +120,11 @@ def not_one_target(value):
     odd = sorted({ch for ch in value if not (ch.isalnum() or ch in PLAIN)})
     if odd:
         return "holds %s, so it may be a pattern rather than one name" % " ".join(repr(ch) for ch in odd)
+    if value != value.strip():
+        return "begins or ends with a blank"
     if value[-1] in SEPARATORS:
         return "ends in '%s', which names a group, not one target" % value[-1]
-    word = next((part for part in re.split("[%s]" % re.escape(SEPARATORS), value.lower()) if part in CATCH_ALL), None)
+    word = next((part for part in re.split("[ %s]" % re.escape(SEPARATORS), value.lower()) if part in CATCH_ALL), None)
     return word and "holds the catch-all word '%s'" % word
 
 

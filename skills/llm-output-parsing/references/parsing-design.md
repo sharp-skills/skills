@@ -38,12 +38,18 @@ the enum words freely. Three limits, all reported as `ambiguous` rather than
 guessed:
 
 - **Every** `name:`, `name =` and `name is` in the text counts as a label, also
-  inside the reasoning. "My first verdict is reject, but…" followed by
-  `Verdict: approve` is two labels that disagree. Ask the producer to write each
-  label once.
+  inside the reasoning, and all of them must hold the same value. "My first
+  verdict is reject, but…" followed by `Verdict: approve` is two labels that
+  disagree. So is "The verdict is below." or "Verdict is maybe" followed by
+  `Verdict: approve`: a label that holds no value is not skipped in favour of
+  one that does. Ask the producer to write each label once and not to use
+  "verdict is …" in its reasoning.
 - The value must be alone on the line. `Verdict: approve (fairly sure)`,
-  `Score: 85/100`, `Score: 85%` and `Score: 1,000` are not read; `Score: 85.5`
-  is, whole.
+  `Verdict: approve;`, `Score: 85/100`, `Score: 85%`, `Score: 1,000`,
+  `Score: <5` and `Score: ~85` are not read; `Score: 85.5` is, whole. Only a
+  matched pair around the value (quotes, `**bold**`, backticks, square or round
+  brackets) and one final full stop are ignored. Angle brackets are not: tell
+  the producer to write the bare word, not `<approve>`.
 - Words before the label are not read: `Final verdict:` and `Initial verdict:`
   are the same label.
 
@@ -61,8 +67,8 @@ value when the spec has a single target.
 - **ambiguous** — re-ask with a sharper prompt ("Respond with only `Verdict:`
   and one of approve/reject/revise"), or escalate. Bound the retries like any
   model loop (the JSON-validation path of this skill shares this discipline).
-- **invalid** — a value was found but breaks its constraints (score 150, an enum
-  word outside the set). Treat like ambiguous: re-ask with the constraint stated.
+- **invalid** — the label holds no allowed value (`Verdict: maybe`), or a
+  labeled number is outside its bounds (`Score: 150`). Treat like ambiguous: re-ask with the constraint stated.
 
 ## Type constraints make invalid detectable
 

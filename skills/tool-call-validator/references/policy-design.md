@@ -32,8 +32,8 @@ is (it overwrites). So model destructiveness two ways:
   deploy). Every call needs approval.
 - **`destructive_patterns`** — regexes, matched ignoring case, for tools that
   are usually safe but can be dangerous (`bash`, `sql`). Each is tried on every
-  text in the call's arguments, however deep (keys of objects and numbers
-  included), and on all the values joined by spaces — so `["rm", "-rf", "x"]`
+  value in the call's arguments, however deep (keys of objects, numbers,
+  `true` and `false` included; null is skipped), and on all the values joined by spaces — so `["rm", "-rf", "x"]`
   and `{"cmd": "rm", "flags": "-rf"}` are seen like `rm -rf x`. Cover the
   irreversible verbs you actually run: `rm`, `drop table`, `truncate`, `mkfs`,
   `> /dev/sd`, force-push, `DELETE FROM ... ` without a `WHERE`.
@@ -70,8 +70,9 @@ Models emit unfilled placeholders — `<path>`, `TODO`, `assumed`,
 didn't. Executing on one writes to the literal path `<path>` or POSTs an empty
 body. The placeholder regex (`PLACEHOLDER` in the script) is a list of known
 forms: a whole value in angle brackets, the words `TODO`, `FIXME`, `assumed`,
-`xxx`, `your-...-here`, and a blank value. It looks inside lists and objects
-too. It does not see `cat <path>` (the brackets are only part of the value) or
+`xxx`, `your-...-here`, and a blank text. It looks inside lists and objects
+too, so `["printf", "%s", ""]` is reported for its empty text even though it
+was meant; if your tools take empty texts, drop `|^\s*$` from the regex. It does not see `cat <path>` (the brackets are only part of the value) or
 forms it was never given, and it does report honest text that contains one of
 the words (a file whose content says "TODO"). Extend or narrow it for your
 domain (ticket ids like `PROJ-000`, sample hosts like `example.com` when that's

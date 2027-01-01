@@ -31,8 +31,8 @@ must be contained. Use all three layers; do not present the hook alone as enforc
     {"path": "migrations/*",         "reason": "immutable once applied"},
     {"path": "**/auth/**",           "reason": "needs a security review: ask the owner"}
   ],
-  "secret_globs": [".env", ".env.*", "*.pem", "*.key", "*credentials*", "*.token", "id_rsa*"],
-  "secret_cmd_patterns": ["printenv", "\\benv\\b\\s*($|\\|)"],
+  "secret_globs": [".env", ".env.*", "*.pem", "*.key", "*credentials*", "*token*", "id_rsa*"],
+  "secret_cmd_patterns": ["\\bcat\\b[^|;&]*\\.env\\b", "printenv", "\\benv\\b\\s*($|\\|)"],
   "drift_files": ["config/*.json", "config/protocols/*.md"],
   "write_tools": ["Edit", "Write", "NotebookEdit"],
   "read_tools": ["Read", "Grep"],
@@ -44,8 +44,18 @@ Field notes:
 
 - `no_touch[].path` and `secret_globs` are globs matched against the path relative to `--root`
   and against the file name. `*` crosses folders (`migrations/*` covers `migrations/2026/001.sql`
-  and the folder `migrations` itself). `**/` may stand for no folder: `**/auth/**` covers
+  and the folder `migrations` itself). Each `**/` may stand for no folder, on its own: `**/auth/**` covers
   `auth/login.py` and `src/auth/login.py`. Letter case is ignored.
+- A rule may also be written from the top of the disk (`/etc/app/*`) or from the home folder
+  (`~/.aws/*`); it is then matched against the full path. A leading `./` is ignored.
+- In a shell command each rule's name is also looked for in the text itself, with quotes and the
+  backslash before a blank taken out. That is how a name with a blank or a comma is found
+  (`echo x > "My Documents/payroll.csv"`), and a name under a folder with a blank. A name found
+  under any folder counts (`other/config/registry.json` brings up the question for the zone
+  `config/registry.json`): the text does not say which folder is meant.
+- A shell wildcard in a command is not expanded: `cat .e*` does not name `.env`. Keep a
+  `secret_cmd_patterns` entry for the commands you most fear (the sample has one for `cat … .env`),
+  and rely on the sandbox for the rest.
 - A relative path, in a file tool or among the words of a command, is tried from every folder it
   can be meant from: the `cwd` field of the tool call, `--root`, and the folder the hook runs in.
   A hit in any of them counts.
@@ -56,14 +66,18 @@ Field notes:
   where that matters, and with the `Edit(...)` deny rules below.
 - `no_touch[].reason` is not decoration — it is what the blocked model reads.
   Write it as an instruction ("request a review via the owner"), not a label.
-- For a shell command, every word of the text is tried as a path against both lists. A secret
-  glob shaped like a word (`*secret*`, `*token*`) therefore also stops `git commit -m "rotate
-  secret"` and reading `src/tokenizer.py`. Prefer file-name shapes.
+- For a shell command, every word of the text is tried as a path against both lists. A precise
+  secret glob (`.env`, `.env.*`, `*.pem`, `id_rsa*`) blocks the command. A glob with a star on
+  both sides (`*token*`, `*credentials*`) also fits ordinary words such as `jsonwebtoken`, so in a
+  command it only asks a person (or blocks with `when_unsure: "block"`); `cat token.json` is
+  asked about too. On a file tool every glob blocks, so `*token*` stops a read of `token.json`
+  and of `src/tokenizer.py`. For a file that a command must never touch, add a precise glob
+  (`credentials.json`, `*token*.json`).
 - `secret_cmd_patterns` are regexes over the raw command text, for commands that expose secrets
   without naming a file (`printenv`). Keep them few: a pattern that misfires on routine commands
   gets the hook removed by an annoyed human.
 - `when_unsure` is what the hook does when it cannot decide: a shell command names a no-touch
-  path (it may only read it), or a tool in `write_tools` has no path field the hook knows
+  path (it may only read it), a word of a command fits only a two-star secret glob, or a tool in `write_tools` has no path field the hook knows
   (`file_path`, `notebook_path`, `path`). `"ask"` (the default) hands the call to a person through
   Claude Code's `permissionDecision: "ask"`; in a run where nobody can answer, Claude Code denies
   the call. `"block"` refuses it (exit 2). **On a harness that does not read that JSON, set

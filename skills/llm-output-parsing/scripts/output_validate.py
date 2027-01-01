@@ -130,10 +130,25 @@ def repair(candidate: str) -> str:
                 in_string = False
         elif ch == '"':
             in_string = True
-        elif ch == "," and candidate[i + 1:].lstrip()[:1] in ("}", "]"):
-            continue
+        elif (ch == "," and candidate[i + 1:].lstrip()[:1] in ("}", "]")
+              and "".join(out).rstrip()[-1:] not in ("{", "[", ",", "")):
+            continue  # a comma after a value and before the close; `{,}` and `[1,,]` stay broken
         out.append(ch)
     return "".join(out)
+
+
+def same(a, b) -> bool:
+    """Equal as JSON values. Python calls true and 1 equal; JSON does not, so a boolean only equals
+    a boolean (also inside lists and objects). 1 and 1.0 are the same number."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    return type(a) is type(b) and a == b
 
 
 def type_ok(value, jtype: str) -> bool:
@@ -202,7 +217,7 @@ def main() -> int:
             problems.append(f"field {key!r} should be {jtype}, got {type(val).__name__}")
             continue
         enum = spec.get("enum")
-        if enum is not None and val not in enum:
+        if enum is not None and not any(same(val, allowed) for allowed in enum):
             problems.append(f"field {key!r} = {val!r} not in enum {enum}")
         if isinstance(val, (int, float)) and not isinstance(val, bool):
             if "minimum" in spec and val < spec["minimum"]:
@@ -217,10 +232,11 @@ def main() -> int:
         return 1
     note = "; a trailing comma was removed" if repaired else ""
     status = ("✅ one JSON object found and valid against the schema "
-              f"(only required, type, enum, minimum and maximum are checked){note}.")
+              f"(checked: required, type, enum, minimum and maximum of the fields the schema names; "
+              f"other fields are passed on unchecked){note}.")
     if args.value:
         # The value itself on standard output, one line of JSON; the status line goes to standard error.
-        print(json.dumps(doc, ensure_ascii=False))
+        print(json.dumps(doc))
         print(status, file=sys.stderr)
     else:
         print(status)

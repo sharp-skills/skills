@@ -29,15 +29,16 @@ A value is taken in two places only:
 - on a **labeled line**: `name: value`, `name = value` or `name is value`, with nothing after the value on that line ("Verdict: approve", "Score: 85.5", "blocking is yes");
 - as the **whole reply**, when the spec has a single target (the model answered just `approve`).
 
-Quotes, bold marks, brackets and a final full stop around the value are ignored. Nothing else is read. Each target gets one of four outcomes:
+A matched pair around the value (quotes, `**bold**`, backticks, square or round brackets) and one final full stop are ignored. Nothing one-sided is removed, and nothing else is read: `<5`, `~85`, `approve;` and `approve!` are not values. Each target gets one of four outcomes:
 
 - **ok** — one value, standing alone; every label of this target agrees. Still the model's claim: verify it where a wrong value is costly.
 - **not_found** — no label, and no possible value mentioned anywhere. The caller re-asks or applies a *documented* default — a knowing choice, not a silent zero.
 - **ambiguous** — a possible value is there but cannot be read safely. **The caller must not guess.** Re-ask, or escalate to a human. This covers:
   - two labels of one target that disagree, wherever they stand (`Initial verdict: reject` … `Final verdict: approve`; `my first verdict is reject, but…` in the reasoning);
-  - a label line that holds more than the value: negation or hedging (`Verdict: do not approve`, `probably approve`), a second value, a unit, fraction, percent sign or thousands separator (`85 points`, `85/100`, `85%`, `1,000`);
+  - a label with a value beside a label of the same target without one (`The verdict is below.` or `Verdict is maybe`, then `Verdict: approve`): the second is not taken over the first;
+  - a label line that holds more than the value: negation or hedging (`Verdict: do not approve`, `probably approve`), a second value, a sign of comparison, a unit, fraction, percent sign or thousands separator (`<5`, `85 points`, `85/100`, `85%`, `1,000`);
   - a value that appears only in unlabeled text (`I cannot approve this`, `there are 3 open bugs`). For a number, only figures inside the target's bounds count, so a `2026` does not disturb a 0–100 score.
-- **invalid** — a label is there but holds no allowed value (`Verdict: maybe`), or a labeled number is outside its bounds (`Score: 150`). An out-of-range number without a label is not seen as a score at all.
+- **invalid** — the labels of the target hold no allowed value (`Verdict: maybe`), or a labeled number is outside its bounds (`Score: 150`). An out-of-range number without a label is not seen as a score at all.
 
 Limits to know: the words *before* a label are not read (`Final verdict:` and `Initial verdict:` are both just `verdict`), and a line like `Verdict: approve, score: 9` is ambiguous because the value does not stand alone. So **prompt the producer to end with one line per signal and nothing else on it**:
 
@@ -47,18 +48,20 @@ Score: <0-100>
 Blocking: <yes|no>
 ```
 
-The reasoning above those lines may say anything, as long as it does not also write `verdict:`, `verdict =` or `verdict is` with a different value.
+Tell the producer to write the bare word or number there, without the angle brackets. The reasoning above those lines may say anything, as long as it does not itself write `verdict:`, `verdict =` or `verdict is`: every such place counts as a label and must hold the same value, alone.
+
+**Changed in 1.1.0, on purpose.** Replies that version 1.0 read are now reported instead: a value found only in unlabeled text (`I would approve this`); a label line with anything after the value (`approve, score 9`, `approve;`, `approve (sure)`, `85%`); a label repeated with another or no value. A labeled decimal is now read whole (`85.5`, not `85`), and `85.0` is reported as `85.0`. A value in `_underscores_` or right after bold marks is now read.
 
 ## Half 2 — validating "mostly JSON"
 
 When you *did* get JSON, the boundary is a four-stage pipeline, and its safety rule is the same: locating and de-fencing JSON is deterministic and lossless; *filling in a missing field or fixing a wrong one is authorship* — the model's job, via a bounded retry, not something a parser papers over.
 
 1. **Extract.** Take the JSON from the fenced block if there is exactly one; otherwise take the first balanced `{...}` and ignore the prose around it (brackets inside strings do not count). There must be one place the answer can be: two fenced blocks, or a second `{` outside the part taken, may be a draft and a final answer, and the script cannot tell which — that is a re-ask, not a first-match pick. The result must be an object; a top-level list is refused.
-2. **Repair — safely only.** One repair: a comma directly before `}` or `]` is dropped. Text inside strings is never touched. Anything that could change a value (quoting a bareword, inventing a close brace) is off-limits — a silently-wrong object is worse than a clean failure.
+2. **Repair — safely only.** One repair: a comma that follows a value and stands directly before `}` or `]` is dropped. Text inside strings is never touched. Anything that could change a value (quoting a bareword, inventing a close brace) is off-limits — a silently-wrong object is worse than a clean failure.
 3. **Parse.** Strictly: a key given twice, `NaN`, infinity or a number too long to read is not usable JSON. If it still won't parse after the safe repair, that's a re-ask, not a heroics problem.
-4. **Validate.** Required fields present, types correct, enums and numeric bounds respected — where a structurally-valid but semantically-wrong output (an out-of-range score, an invented enum value) is caught before it reaches a consumer. Only `required`, `type`, `enum`, `minimum` and `maximum` are applied, on top-level fields; a schema with any other keyword is refused (exit 2) instead of half-checked.
+4. **Validate.** Required fields present, types correct, enums and numeric bounds respected — where a structurally-valid but semantically-wrong output (an out-of-range score, an invented enum value) is caught before it reaches a consumer. Only `required`, `type`, `enum`, `minimum` and `maximum` are applied, on the top-level fields the schema names; a schema with any other keyword is refused (exit 2) instead of half-checked. Fields the schema does not name, and everything nested inside a field, pass unchecked, and the success line says so. As in JSON Schema, `true` is not `1` in an enum, and a bound applies only to a number: give `type` as well if a text must not pass.
 
-The three JSON outcomes map to the three exit codes: **valid (0)** hand downstream — run with `--value` and the checked object is printed as one line of JSON on standard output, so you use exactly what was validated instead of parsing the raw text again; **invalid (1)** the caller re-asks with the specific error as feedback ("field `confidence` must be 0–100; you returned 150") up to a bounded number of retries; **input error (2)** a file is missing or the schema cannot be applied — a wiring problem, not a model one.
+The three JSON outcomes map to the three exit codes: **valid (0)** hand downstream — run with `--value` and the checked object is printed as one line of JSON on standard output, so you use exactly the object that was read instead of parsing the raw text again (all of it, including fields the schema does not name); **invalid (1)** the caller re-asks with the specific error as feedback ("field `confidence` must be 0–100; you returned 150") up to a bounded number of retries; **input error (2)** a file is missing or the schema cannot be applied — a wiring problem, not a model one.
 
 ## Which half, and when
 

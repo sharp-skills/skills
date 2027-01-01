@@ -88,8 +88,9 @@ confers production access are the same action and nowhere near the same permissi
 A wildcard scope means the consequential case was never assessed — it was merely
 included. The checker refuses an action, resource or principal that is not one plain name:
 any character outside letters, digits and `. _ - / : @ #` and space (so `*`, `db/*`, `?`,
-braces, brackets), a name that ends in a separator (`db/`), and a name that is, or has as
-one of its parts, a known catch-all word (`all`, `any`, `anything`, `everything`, `anyone`,
+braces, brackets), a name that ends in a separator (`db/`) or has a blank at either end,
+and a name that is, or has as one of its parts (between `.`, `/`, `:`, `@` or blanks), a
+known catch-all word (`all`, `any`, `anything`, `everything`, `anyone`,
 `everyone`). The word list is a list of known forms, not a judgement: a plain name such as
 `db/prod` can still be everything that matters, and that call stays with the person who
 grants.
@@ -98,8 +99,10 @@ grants.
 
 A grant carries `expires`, the date by which someone looks at it again. The checker
 compares it with the day of the check (`--now YYYY-MM-DD`, today by default): a date that
-has passed is a violation, a date it cannot read (`"never"`, `"soon"`) is bad input and
-ends the run with exit 2. `--strict` also refuses a grant with no `expires` at all.
+has passed is a violation. `expires` is a day written `YYYY-MM-DD` and nothing else:
+anything the checker cannot read as exactly that (`"never"`, `"soon"`, and also a timestamp
+such as `2027-03-01T09:00:00Z` or `2027-03-01 09:00`) is bad input and ends the run with
+exit 2. This is a deliberate change from versions before 1.1.0, which took any text. `--strict` also refuses a grant with no `expires` at all.
 
 ## Choose the rung by who is watching, not by what it costs
 

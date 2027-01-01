@@ -14,7 +14,8 @@ The rule here is narrow on purpose. A value is taken only where it stands ALONE:
   - as the whole reply (the model answered just `approve`), when the spec has
     a single target.
 
-Quotes, bold marks, brackets and a final full stop around the value are ignored.
+A matched pair of quotes, bold marks, backticks or brackets around the value and
+one final full stop are ignored; nothing one-sided is (`<5`, `~85`, `approve?`).
 Everything else is reported, never read: this script does not understand
 negation, hedging, units or sentences, so it does not try. Words BEFORE a label
 (`Final verdict:`) are not read either; two labels of one target must agree.
@@ -24,11 +25,12 @@ Outcome per target:
   ok        - one value, standing alone; every label of this target agrees.
   not_found - no label, and the text does not mention a possible value.
   ambiguous - a possible value is there but cannot be read safely: labels that
-              disagree, a label line with more than the value on it ("do not
-              approve", "85/100", "1,000", "85%", "approve, score 9"), or a
-              value mentioned only in unlabeled text. Do NOT guess: re-ask.
-  invalid   - a label is there but holds no allowed value, or a number outside
-              its bounds.
+              disagree, a label with a value beside a label without one, a
+              label line with more than the value on it ("do not approve",
+              "85/100", "1,000", "85%", "<5", "approve, score 9"), or a value
+              mentioned only in unlabeled text. Do NOT guess: re-ask.
+  invalid   - labels are there but none holds an allowed value, or the number
+              is outside its bounds.
 
 Spec (spec.json):
   {"targets": [
@@ -65,37 +67,45 @@ SPEC = S.record({"targets": S.list_of(S.one_of(
     S.record({"name": S.line, "kind": S.choice("boolean")})), 1)})
 
 
-# A plain number. Longer runs of digits than this are not read as a value (they are reported).
-NUMBER = re.compile(r"[-+]?\d{1,15}(?:\.\d{1,15})?")
-WRAP = " \t\r\n*_`\"'“”‘’[]()<>"
+# A plain number: digits 0-9 with an optional sign and decimal point. Longer runs of digits than this
+# are not read as a value (they are reported).
+NUMBER = re.compile(r"[-+]?[0-9]{1,15}(?:\.[0-9]{1,15})?")
+PAIRS = {"*": "*", "_": "_", "`": "`", '"': '"', "'": "'", "“": "”", "‘": "’", "[": "]", "(": ")"}
 
 
 def bare(clause: str) -> str:
-    """The clause without decoration around it: quotes, bold marks, brackets, a final full stop."""
+    """The clause without decoration that stands AROUND it as a matched pair (quotes, bold marks,
+    backticks, square or round brackets) and without one final full stop. Nothing one-sided is
+    removed: `<5`, `~85`, `approve?` stay as they are, and so are not a value."""
     prev = None
     while prev != clause:
         prev = clause
-        clause = clause.strip(WRAP)
-        if clause.endswith(".") or clause.endswith("!"):
+        clause = clause.strip()
+        if len(clause) >= 2 and PAIRS.get(clause[0]) == clause[-1]:
+            clause = clause[1:-1]
+        elif clause.endswith(".") and not clause.endswith(".."):
             clause = clause[:-1]
     return clause
 
 
-def label_lines(text: str, name: str) -> "list[tuple[str, bool]]":
-    """Every `name: ...`, `name = ...`, `name is ...` in the text: (rest of that line, written with : or =).
+def label_lines(text: str, name: str) -> "list[str]":
+    """The rest of the line after every `name: ...`, `name = ...`, `name is ...` in the text.
     A value on the line after `name:` counts as its line."""
-    found = []
-    for m in re.finditer(rf"(?<![\w-]){re.escape(name)}\b[*_`]*[ \t]*(:|=|\bis\b)[*_`]*[ \t]*(?:\r?\n[ \t]*)?([^\r\n]*)", text, re.I):
-        found.append((m.group(2), m.group(1) != "is"))
-    return found
+    # Bold marks may close around the label (`**Verdict:** approve`): a run of them that is followed
+    # by a blank belongs to the label. A run that touches the value (`:**approve**`) is the value's.
+    rx = (rf"(?<![\w-]){re.escape(name)}\b[*_`]*[ \t]*(?::|=|\bis\b)(?:[*_`]+(?=[ \t\r\n]|$))?"
+          rf"[ \t]*(?:\r?\n[ \t]*)?([^\r\n]*)")
+    return [m.group(1) for m in re.finditer(rx, text, re.I)]
 
 
 def settle(text: str, name: str, exact, mentions, alone: bool):
     """One rule for every kind of target.
     exact(clause)   -> the value if the bare clause is exactly one value, else None
-    mentions(text)  -> the possible values that appear somewhere in a text (for the report only)."""
-    values, seen, off, off_strong = [], [], [], False
-    for clause, strong in label_lines(text, name):
+    mentions(text)  -> the possible values that appear somewhere in a text (for the report only).
+    Every label of the target must hold the same value, alone. A label that holds anything else
+    (another value, more words, no value at all) is never skipped in favour of a better one."""
+    values, seen, off = [], [], []
+    for clause in label_lines(text, name):
         val = exact(bare(clause))
         if val is not None:
             if val not in values:
@@ -106,26 +116,23 @@ def settle(text: str, name: str, exact, mentions, alone: bool):
             seen += [h for h in hits if h not in seen]
         else:
             off.append(bare(clause))
-            off_strong = off_strong or strong
     if seen:  # a label line that says more than the value: negation, hedge, unit, second value
         return "ambiguous", values + [h for h in seen if h not in values]
     if len(values) > 1:  # labels disagree
         return "ambiguous", values
-    if values and off_strong:  # one label gives a value, another `name:` gives something else
+    if values and off:  # one label gives a value, another gives something that is not one
         return "ambiguous", values + off
     if values:
         return "ok", values[0]
-    if off_strong:
+    if off:
         return "invalid", off[0]
-    # No usable label. If this is the only target, the whole reply may be just the value; otherwise
+    # No label at all. If this is the only target, the whole reply may be just the value; otherwise
     # nothing in free text is read.
     val = exact(bare(text)) if alone else None
     if val is not None:
         return "ok", val
     hits = mentions(text)
-    if hits:
-        return "ambiguous", hits
-    return ("invalid", off[0]) if off else ("not_found", None)
+    return ("ambiguous", hits) if hits else ("not_found", None)
 
 
 def extract_enum(text: str, name: str, values: list[str], alone: bool = False):
@@ -149,7 +156,7 @@ def extract_number(text: str, name: str, lo, hi, alone: bool = False):
         return float(clause) if "." in clause else int(clause)
 
     def in_label(part):
-        return sorted(set(re.findall(r"\d+(?:[.,/]\d+)*%?", part)))
+        return sorted(set(re.findall(r"[-+<>~≈]?\d+(?:[.,/]\d+)*%?", part)))
 
     status, val = settle(text, name, exact, in_label, alone)
     if status == "ok" and not in_bounds(val):

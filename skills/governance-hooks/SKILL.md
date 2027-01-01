@@ -10,7 +10,7 @@ metadata:
 
 A rule that lives only in the prompt ("never modify the registry", "never read .env") holds until the context window gets crowded, a worked example contradicts it, or a retry loop pressures the model into "just this once". This skill moves three such rules out of the prompt and into a hook that the harness runs before every tool call.
 
-**What it is and what it is not.** For file tools (`Edit`, `Write`, `Read` and the like) the hook sees the exact path, so a call on a protected path is blocked. For shell commands it sees only text. It reads the words of that text and reacts when one of them is a protected path, which catches the ordinary accident (`sed -i … config/registry.json`, `cat .env`). It does not catch a command written to get around it: a variable, a script, `cd` first, a name built from parts. Claude Code's own documentation says the same of its command patterns: they are "fragile" and not "a security boundary". So wire the hook **together with** the harness's permission rules and its operating-system sandbox (`references/wiring.md` has the settings), and for an agent you do not trust at all, run it in a container or a virtual machine.
+**What it is and what it is not.** For file tools (`Edit`, `Write`, `Read` and the like) the hook sees the exact path, so a call on a protected path is blocked. For shell commands it sees only text. It reads the words of that text, and looks for each rule's name in the text itself, and reacts when a protected path is named, which catches the ordinary accident (`sed -i … config/registry.json`, `cat .env`, `echo x > "My Documents/payroll.csv"`). It does not catch a command that reaches the file without naming it: a shell wildcard (`cat .e*`), a variable, a script, a name built from parts. Claude Code's own documentation says the same of its command patterns: they are "fragile" and not "a security boundary". So wire the hook **together with** the harness's permission rules and its operating-system sandbox (`references/wiring.md` has the settings), and for an agent you do not trust at all, run it in a container or a virtual machine.
 
 ## Use this when
 
@@ -27,7 +27,8 @@ Do not use hooks for *quality* rules (style, structure, thoroughness) — those 
 |---|---|---|
 | **no-touch** | The path of a file-tool write or edit, against the protected globs | Block; names the zone and its reason |
 | | The words of a shell command, against the same globs | Ask a person (the text does not say whether the command reads or changes the file); block if you set `when_unsure` to `block` |
-| **secrets** | The path of a file-tool read or write, and the words of a shell command, against the secret globs; the command text against your listed patterns | Block; names the pattern |
+| **secrets** | The path of a file-tool read or write, against the secret globs | Block; names the pattern |
+| | The words of a shell command, against the same globs; the command text against your listed patterns | Block. A word that fits only a glob with a star on both sides (`*token*`, `*secret*`) is put to a person instead: such a glob also fits `jsonwebtoken` |
 | **drift** | The files of a reviewed snapshot: changed or deleted; with `--config`, also files added since | Report which files drifted (exit 2) |
 
 All three read one config (`zones.json`) — the rules are data, not code, so tightening governance is an edit plus a review, not a deployment.
@@ -35,6 +36,7 @@ All three read one config (`zones.json`) — the rules are data, not code, so ti
 What the hook does not see, so nobody assumes it:
 
 - A shell command that does not name the path in its text (see above), and a search over a whole folder (`grep -r KEY .`, or the `Grep` tool without a path).
+- **A shell wildcard is not expanded.** `cat .e*` or `rm conf*/registry.json` does not name `.env` or `config/registry.json`, so it passes, unless one of your `secret_cmd_patterns` catches the command. (A wildcard after a protected folder is seen: `rm migrations/0*` names `migrations/`.)
 - **A shell command that names only a folder above a zone: `rm -rf config` and `mv config old` pass without a word when the zone is `config/registry.json`.** Asking there would also ask for every `ls config`, and a question asked all day gets approved unread. The folder is caught only when the command also names something inside it (`cd config && echo x > registry.json`). If losing the whole folder matters, make the folder the zone (`config/*`), and deny it in the permission rules so that the sandbox refuses the write.
 - Which folder a relative path is meant from. The hook tries each one it can be meant from (the call's `cwd`, the project root, its own folder) and takes a hit in any of them, so a same-named path in another folder can bring up a question that was not needed.
 - A tool that is not in the hook's matcher. A tool the matcher sends but the config does not list is read as a whole: its path field if it has one, otherwise every text in its input.
@@ -74,7 +76,7 @@ python3 .../governance_check.py hook --config zones.json
 - **Treating the hook as the wall.** It reads text. Without permission rules and a sandbox next to it, one indirect shell command goes around it.
 - **Wiring the hook with a relative path.** Hooks run in whatever folder the agent is in; after `cd sub` a relative script or `--root .` points somewhere else. Use the command in `references/wiring.md`.
 - **Putting the rules in the prompt *and* the hook, then updating only one.** The prompt copy is documentation; state in it that the hook enforces, and keep the globs only in `zones.json`.
-- **Secret globs shaped like words.** Every word of a command is tried as a path, so `*secret*` also stops `git commit -m "rotate secret"`. Prefer file-name shapes: `.env`, `*.pem`, `credentials.json`.
+- **Secret globs shaped like words.** Every word of a command is tried as a path, and a glob with a star on both sides (`*secret*`, `*token*`) fits `git commit -m "rotate secret"` and `npm install jsonwebtoken` as well as `token.json`. In a command such a hit is therefore only a question to a person, also for `cat token.json`; on a file tool the same glob blocks, a read of `src/tokenizer.py` included. What must be blocked in a command needs a precise glob: `.env`, `*.pem`, `credentials.json`, `*token*.json`. The built-in example rules, used when no `--config` is given, hold four two-star globs.
 - **Blocking without explanation.** The model will retry variants until something slips through; tell it *why* and it stops.
 - **Letting the override become ambient.** `GOVERNANCE_OVERRIDE=1` in a shell profile or CI config turns every check off without a word.
 - **Guarding everything.** Every zone is friction; protect what is expensive to lose (sources of truth, secrets, migrations, auth), not what is merely tidy.

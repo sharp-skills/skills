@@ -12,7 +12,8 @@ deterministically:
 - Strip a ```json / ``` fence, when there is exactly one.
 - Ignore prose before/after a balanced JSON object, when that prose holds no
   second `{`. Brackets inside strings do not count.
-- Remove a comma that stands directly before `}` or `]`, outside strings.
+- Remove a comma that follows a value and stands directly before `}` or `]`,
+  outside strings.
 - Trim surrounding whitespace.
 
 Picking one of two candidates is not a repair. A draft block followed by a final

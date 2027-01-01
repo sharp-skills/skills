@@ -6,6 +6,7 @@ Checks over one JSON config (zones.json):
   no-touch        is this path inside a protected zone?
   secret-read     is this path secret-shaped?
   secret-cmd      does this command text name a secret-shaped file or match a listed pattern?
+                  (exit 2 also for a doubt, marked UNSURE: see shell_tools below)
   drift-snapshot/ were the governed files changed, deleted or (with --config) added since the
   drift-check     reviewed snapshot?
 
@@ -17,14 +18,16 @@ What the hook reads of a call, and nothing else:
                           secret-shaped path blocks. No such field: not checked, so it asks.
   a tool in read_tools    its path field: a secret-shaped path blocks.
   a tool in shell_tools   the words of its command text. A word that is a secret-shaped path, or a
-                          listed pattern, blocks. A word inside a no-touch zone asks: the text does
+                          listed pattern, blocks. A word that fits only a secret glob with a star
+                          on both sides (`*token*`) asks: it fits ordinary words too. A word inside a no-touch zone asks: the text does
                           not say whether the command reads or changes the file. A command that
                           names only a folder above a zone (`rm -rf config`) is not seen.
   any other tool          its path field as for write_tools; without one, every text in its input as
                           for a command.
-A relative path is tried from the call's `cwd`, from --root and from the hook's own folder.
-Reading command text stops accidents, not a command written to get around it (a variable, a script,
-`cd` first, a name built from parts). The wall is the harness's own: an operating-system sandbox for
+A relative path is tried from the call's `cwd`, from --root and from the hook's own folder. Each
+rule's name is also looked for in the command text itself, which finds a name with a blank in it.
+Reading command text stops accidents, not a command that reaches the file without naming it (a shell
+wildcard such as `cat .e*`, a variable, a script, a name built from parts). The wall is the harness's own: an operating-system sandbox for
 shell commands and permission rules for file tools. See references/wiring.md.
 
 Exit codes (those of a pre-tool-use hook):
@@ -46,6 +49,7 @@ import argparse
 import fnmatch
 import functools
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -70,7 +74,8 @@ PATH_FIELDS = ("notebook_path", "file_path", "path")
 # Where a command text is cut into words. Not a shell parser: it only finds the paths a command names.
 WORD_BREAKS = re.compile(r"""[\s;|&<>()'"`=,:@{}$]+""")
 ACCIDENTS = ("The hook reads the words of the text, not what it does: it stops accidents, not a command "
-             "written to get around it, and it does not see a command that names only a folder above a zone.")
+             "written to get around it. It does not see a command that names only a folder above a zone, "
+             "or one that reaches the file through a shell wildcard or a variable.")
 # Folders a relative path may be meant from, besides --root and the hook's own: the call's `cwd`.
 BASES: list = []
 CALL = S.record(optional={"tool_name": S.line, "cwd": S.path_glob, "tool_input": S.record(optional=CALL_INPUT, open=True)}, open=True)
@@ -84,7 +89,7 @@ DEFAULT_CONFIG = {
     ],
     "secret_globs": [
         ".env", ".env.*", "*.pem", "*.key", "*credentials*", "*secret*",
-        "*apikey*", "*.token", "*.kdbx", "id_rsa*", "*.p12",
+        "*apikey*", "*token*", "*.kdbx", "id_rsa*", "*.p12",
     ],
     "secret_cmd_patterns": [
         r"\bcat\b[^|;&]*\.env\b", r"\bcat\b[^|;&]*(secret|credential|apikey|token)",
@@ -145,55 +150,109 @@ def norm(path: str, root: Path) -> str:
 
 @functools.lru_cache(maxsize=None)
 def _places(path: str, root: Path, bases: tuple) -> tuple:
-    p, found = Path(path), []
+    p, relative, absolute = Path(path), [], []
+    try:
+        p = p.expanduser()
+    except RuntimeError:                                    # no home folder to put in for `~`
+        pass
     for start in ([p] if p.is_absolute() else [base / p for base in (*bases, root, Path("."))]):
+        absolute.append(os.path.abspath(start).replace(os.sep, "/").lower())     # as written, links not followed
         try:
             start = start.resolve()
+            absolute.append(str(start).replace(os.sep, "/").lower())
             start = start.relative_to(root.resolve())
         except (ValueError, OSError):
             pass
-        found.append(str(start).replace(os.sep, "/").lower())
-    return tuple(dict.fromkeys(found))
+        relative.append(str(start).replace(os.sep, "/").lower())
+    return tuple(dict.fromkeys(relative)), tuple(dict.fromkeys(absolute))
 
 
-def places(path: str, root: Path) -> tuple:
-    """Every root-relative place a path may mean, in lower case. An absolute path means one. A relative
-    one is tried from each folder it can be meant from: the call's `cwd`, --root and the hook's own
-    folder. The hook cannot know which is right, so a hit in any of them counts."""
-    return _places(path, root, tuple(BASES))
+def places(path: str, root: Path, form: str = "") -> tuple:
+    """Every place a path may mean, in lower case: relative to the root, or from the top of the disk for
+    a rule (`form`) that is written that way. An absolute path means one place. A relative one is tried
+    from each folder it can be meant from: the call's `cwd`, --root and the hook's own folder. The hook
+    cannot know which is right, so a hit in any of them counts."""
+    return _places(path, root, tuple(BASES))[1 if form.startswith("/") else 0]
 
 
-def forms(pattern: str) -> list[str]:
-    """The pattern as written and, since `**/` may stand for no folder at all, without it:
-    `**/auth/**` covers `auth/login.py` as well as `src/auth/login.py`. Letter case is ignored."""
+@functools.lru_cache(maxsize=None)
+def forms(pattern: str) -> tuple:
+    """Every way to read a rule's glob, in lower case. Each `**/` may stand for no folder at all, on its
+    own: `**/auth/**/login.py` covers `auth/login.py`, `src/auth/login.py` and `auth/v2/login.py`.
+    A leading `./` says nothing and `~` is the home folder."""
     pattern = pattern.lower()
-    return [pattern] + ([pattern.replace("**/", "")] if "**/" in pattern else [])
+    while pattern.startswith("./"):
+        pattern = pattern[2:]
+    if pattern.startswith("~"):
+        try:
+            pattern = str(Path(pattern).expanduser()).replace(os.sep, "/").lower()
+        except RuntimeError:
+            pass
+    parts = pattern.split("**/")
+    if len(parts) > 9:
+        raise ValueError("more than 8 `**/` in one rule")
+    return tuple(dict.fromkeys(
+        "".join(part + gap for part, gap in zip(parts, gaps + ("",)))
+        for gaps in itertools.product(("**/", ""), repeat=len(parts) - 1)))
+
+
+def zone_forms(pattern: str) -> list:
+    """forms() of a no-touch rule, each also as the folder itself and as everything under it:
+    `migrations/*` protects `migrations`, and `config` protects `config/app.json`."""
+    return [way for form in forms(pattern)
+            for way in dict.fromkeys((form, re.sub(r"/\*+$", "", form) or form, form.rstrip("/") + "/*"))]
+
+
+def named_in_text(form: str, text: str) -> bool:
+    """Is a rule's name in the command text as it stands, between word ends or after a `/`? This finds
+    what no single word can be: a name with a blank or a comma in it, or under a folder with one
+    (`"/work/My Projects/app/config/registry.json"`). Quotes and the backslash before a blank are
+    taken out first. A name found under any folder counts: the text does not say which folder is meant."""
+    glob, at = "", 0
+    while at < len(form):
+        ch, end = form[at], form.find("]", at + 2)
+        if ch == "[" and end > 0:                           # a set of characters, as fnmatch reads it
+            inside = form[at + 1:end].replace("\\", "\\\\")
+            glob += "[%s]" % ("^" + inside[1:] if inside[0] == "!" else "\\" + inside if inside[0] == "^" else inside)
+            at = end
+        else:
+            glob += ".*" if ch == "*" else "." if ch == "?" else re.escape(ch)
+        at += 1
+    text = re.sub(r"""\\(?=[\s'"])|['"]""", "", text).lower()
+    return re.search(r"(?:^|%s|/)%s(?=$|%s|/)" % (WORD_BREAKS.pattern, glob, WORD_BREAKS.pattern), text) is not None
 
 
 def check_no_touch(path: str, zone: dict, root: Path) -> str | None:
-    for pattern in forms(zone["path"]):
-        folder = re.sub(r"/\*+$", "", pattern)          # `migrations/*` also protects `migrations` itself
-        for rel in places(path, root):
-            if fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(rel.rsplit("/", 1)[-1], pattern) \
-                    or fnmatch.fnmatch(rel, folder) or fnmatch.fnmatch(rel, pattern.rstrip("/") + "/*"):
-                return (f"no-touch zone: '{path}' is inside '{zone['path']}' ({zone.get('reason', 'protected')}). "
-                        f"Do not change it directly: ask the owner for a review or a change instead of retrying.")
+    for form in zone_forms(zone["path"]):
+        for place in places(path, root, form):
+            if fnmatch.fnmatchcase(place, form) or fnmatch.fnmatchcase(place.rsplit("/", 1)[-1], form):
+                return no_touch_message(path, zone)
     return None
+
+
+def no_touch_message(name: str, zone: dict) -> str:
+    return (f"no-touch zone: '{name}' is inside '{zone['path']}' ({zone.get('reason', 'protected')}). "
+            f"Do not change it directly: ask the owner for a review or a change instead of retrying.")
 
 
 def above_zone(path: str, zone: dict, root: Path) -> bool:
     """Is this a folder above the zone (by the part of the zone's path before its first wildcard)?"""
-    heads = [re.split(r"[*?\[]", pattern)[0] for pattern in forms(zone["path"])]
-    return any(head.startswith(rel + "/") for head in heads for rel in places(path, root) if rel != ".")
+    return any(re.split(r"[*?\[]", form)[0].startswith(place + "/")
+               for form in forms(zone["path"]) for place in places(path, root, form) if place != ".")
 
 
 def check_secret_read(path: str, pattern: str, root: Path) -> str | None:
-    for rel in places(path, root):
-        if any(fnmatch.fnmatch(rel, form) or fnmatch.fnmatch(rel.rsplit("/", 1)[-1], form) for form in forms(pattern)):
-            return (f"BLOCKED secret read: '{path}' matches '{pattern}'. "
-                    f"Secrets must not enter the conversation or the log. If you need "
-                    f"a config key's NAME, search for the key name instead of reading the file.")
+    for form in forms(pattern):
+        for place in places(path, root, form):
+            if fnmatch.fnmatchcase(place, form) or fnmatch.fnmatchcase(place.rsplit("/", 1)[-1], form):
+                return secret_message(path, pattern)
     return None
+
+
+def secret_message(name: str, pattern: str) -> str:
+    return (f"BLOCKED secret read: '{name}' matches '{pattern}'. "
+            f"Secrets must not enter the conversation or the log. If you need "
+            f"a config key's NAME, search for the key name instead of reading the file.")
 
 
 def check_secret_cmd(cmd: str, pattern: str) -> str | None:
@@ -222,21 +281,39 @@ def texts(value) -> list[str]:
 
 
 def judge_text(text: str, rules: dict, root: Path, errors: list[str]) -> tuple[list, list]:
-    """(blocks, asks) for a command text: listed patterns, then every word tried as a path."""
+    """(blocks, asks) for a command text: listed patterns, then every word tried as a path, then the
+    rules whose names no word can be (see named_in_text) tried on the text itself."""
     named = words(text)
-    secret = judge(rules, "secret_globs", lambda glob: first(lambda w: check_secret_read(w, glob, root), named), errors)
-    blocks = [judge(rules, "secret_cmd_patterns", lambda pat: check_secret_cmd(text, pat), errors),
-              secret and f"{secret} {ACCIDENTS}"]
+
+    def secret_glob(glob):
+        return first(lambda w: check_secret_read(w, glob, root), named) \
+            or (any(named_in_text(form, text) for form in forms(glob)) and secret_message(glob, glob))
+
+    def wide(glob):
+        # A star on both sides (`*token*`) fits ordinary words as well as file names: `jsonwebtoken`,
+        # `rotate-secret`. In command text that is a doubt for a person, not a finding. On the path
+        # of a file tool the same glob still blocks: there the text is known to be a file name.
+        return glob.startswith("*") and glob.endswith("*")
+
     def in_zone(zone):
         # A folder above the zone named next to a name inside it (`cd config && echo x > registry.json`):
         # the two are also tried joined. The folder alone is not a hit: `ls config` would ask every time.
         joined = [f"{w}/{other}" for w in named if above_zone(w, zone, root)
                   for other in named if other != w and not other.startswith(("/", "~"))]
-        return first(lambda w: check_no_touch(w, zone, root), named + joined)
+        return first(lambda w: check_no_touch(w, zone, root), named + joined) \
+            or (any(named_in_text(form, text) for form in zone_forms(zone["path"])) and no_touch_message(zone["path"], zone))
+
+    secret = judge(rules, "secret_globs", lambda glob: not wide(glob) and secret_glob(glob), errors)
+    blocks = [judge(rules, "secret_cmd_patterns", lambda pat: check_secret_cmd(text, pat), errors),
+              secret and f"{secret} {ACCIDENTS}"]
+    doubt = judge(rules, "secret_globs", lambda glob: wide(glob) and secret_glob(glob), errors)
     zone = judge(rules, "no_touch", in_zone, errors)
-    asks = [f"This call names a {zone} The hook cannot tell a read from a change: approve it only "
-            f"if nothing in the zone is changed. {ACCIDENTS}"] if zone else []
-    return [b for b in blocks if b], asks
+    asks = [doubt and doubt.replace("BLOCKED secret read", "A word of this call may name a secret file", 1)
+            + " The pattern has a star on both sides, so it also fits ordinary words: the hook cannot tell "
+              "a word from a file name. Approve it only if no secret file is read, copied or sent. " + ACCIDENTS,
+            zone and f"This call names a {zone} The hook cannot tell a read from a change: approve it only "
+                     f"if nothing in the zone is changed. {ACCIDENTS}"]
+    return [b for b in blocks if b], [a for a in asks if a]
 
 
 def judge(rules: dict, key: str, check, errors: list[str]) -> str | None:
@@ -420,14 +497,15 @@ def main() -> int:
     elif args.command == "secret-read":
         msg = judge(rules, "secret_globs", lambda glob: check_secret_read(args.target, glob, root), errors)
     else:
-        msg = "\n".join(judge_text(args.target, dict(rules, no_touch=[]), root, errors)[0])
+        blocks, asks = judge_text(args.target, dict(rules, no_touch=[]), root, errors)
+        msg = "\n".join(blocks + ["UNSURE (the hook would ask a person): " + ask for ask in asks])
     if msg:
         print(msg, file=sys.stderr)
     if errors:
         print(f"ERROR: {'; '.join(errors)}", file=sys.stderr)
     if msg or errors:
         return 2
-    print(f"allowed: no {args.command} rule of the config matched")
+    print(f"allowed: no {args.command} rule of {args.config or 'the built-in example rules (no --config)'} matched")
     return 0
 
 
