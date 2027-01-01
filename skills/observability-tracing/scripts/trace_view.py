@@ -2,17 +2,25 @@
 """
 Render a multi-agent trace as a human-readable timeline.
 
-Requires Python 3.8+. No third-party dependencies.
+Requires Python 3.9+. No third-party dependencies.
 
 Usage:
-  python scripts/trace_view.py <trace_id>
-  python scripts/trace_view.py --latest
-  python scripts/trace_view.py --list
-  python scripts/trace_view.py [options]
+  python3 scripts/trace_view.py <trace_id>
+  python3 scripts/trace_view.py --latest
+  python3 scripts/trace_view.py --list
+  python3 scripts/trace_view.py [options]
 
 Reads JSONL files from .context/traces/ by default. Override with:
   --traces-dir <path>
-  TRACES_DIR=<path> python scripts/trace_view.py ...
+  TRACES_DIR=<path> python3 scripts/trace_view.py ...
+A folder named in either way must exist: another one is never read in its place.
+
+The summary counts the readable events, adds up the token fields of every one,
+and counts as errors the events of kind "error", with status "error" or with
+error text. A line that is not readable is in none of these numbers, and the
+summary says how many there were. It shows lines in file order and gives one
+token total for the run. --list counts the lines of each file without reading
+them.
 
 Exit codes: 0 = rendered or listed; 1 = any error (no such trace or directory,
 an empty trace). A line that is not a readable event (cut off, not JSON, not
@@ -75,8 +83,9 @@ def find_traces_dir(override: str | None = None) -> Path:
     env = os.environ.get("TRACES_DIR")
     if env:
         p = Path(env).expanduser()
-        if p.exists():
-            return p
+        if not p.exists():
+            sys.exit(f"error: traces directory not found (TRACES_DIR): {p}")
+        return p
 
     # Walk upward from cwd looking for .context/traces/
     for parent in [Path.cwd()] + list(Path.cwd().parents):
@@ -92,7 +101,7 @@ def find_traces_dir(override: str | None = None) -> Path:
 # I/O helpers
 # ---------------------------------------------------------------------------
 
-def load_trace(traces_dir: Path, trace_id: str) -> tuple[list[dict] | None, Path, bool]:
+def load_trace(traces_dir: Path, trace_id: str) -> tuple[list[dict] | None, Path, int]:
     """Return (events, path, whether the file holds any line). events is None if the file does not
     exist. A line that is not a readable event is named on stderr and left out."""
     path = traces_dir / f"{trace_id}.jsonl"
@@ -100,11 +109,11 @@ def load_trace(traces_dir: Path, trace_id: str) -> tuple[list[dict] | None, Path
         return None, path, False
 
     events: list[dict] = []
-    any_line = False
+    any_line = 0        # lines that are not blank, readable or not
     for lineno, raw in enumerate(path.read_bytes().split(b"\n"), 1):
         if not raw.strip():
             continue
-        any_line = True
+        any_line += 1
         try:
             events.append(S.json_text(raw.decode("utf-8"), EVENT, f"line {lineno}"))
         except UnicodeDecodeError:
@@ -137,7 +146,7 @@ def cmd_list(traces_dir: Path) -> int:
         return 0
 
     print(f"Traces in {traces_dir}/\n")
-    header = f"  {'TRACE ID':<42}  {'EVENTS':>6}  {'SIZE':>8}  MODIFIED"
+    header = f"  {'TRACE ID':<42}  {'LINES':>6}  {'SIZE':>8}  MODIFIED"
     print(header)
     print("  " + "-" * (len(header) - 2))
     for f in files:
@@ -175,7 +184,7 @@ def cmd_render(trace_id: str, traces_dir: Path, verbose: bool = False) -> int:
     # --- Timeline ---
     agents_seen: set[str] = set()
     tools_seen: set[str] = set()
-    total_in = total_out = step_count = 0
+    total_in = total_out = 0
     errors: list[dict] = []
 
     for e in events:
@@ -190,15 +199,14 @@ def cmd_render(trace_id: str, traces_dir: Path, verbose: bool = False) -> int:
         parent  = e.get("parent") or ""
         error   = e.get("error")
 
-        agents_seen.add(agent)
+        if e.get("agent"):          # "?" stands for an event that names none
+            agents_seen.add(agent)
         if tool:
             tools_seen.add(tool)
         total_in  += in_t
         total_out += out_t
-        if kind == "error" or error:
+        if kind == "error" or status == "error" or error:
             errors.append(e)
-        if kind not in ("trace_start",):
-            step_count += 1
 
         ts_display = ts_raw[11:19] if len(ts_raw) >= 19 else ts_raw
         icon  = STATUS_ICON.get(status, "·")
@@ -219,10 +227,14 @@ def cmd_render(trace_id: str, traces_dir: Path, verbose: bool = False) -> int:
 
     # --- Summary ---
     print()
-    print(f"  ── {step_count} steps  ·  {len(agents_seen)} agents  "
+    print(f"  ── {len(events)} event{'s' if len(events) != 1 else ''}  ·  {len(agents_seen)} agents  "
           f"·  {total_in:,}↑ {total_out:,}↓ tokens  "
           f"·  {len(errors)} error{'s' if len(errors) != 1 else ''}")
 
+    if any_line > len(events):
+        left_out = any_line - len(events)
+        print(f"     {left_out} line{'s' if left_out != 1 else ''} not readable and left out of every number above "
+              f"(named in the warnings)")
     if tools_seen:
         print(f"     tools used: {', '.join(sorted(tools_seen))}")
 
@@ -231,7 +243,7 @@ def cmd_render(trace_id: str, traces_dir: Path, verbose: bool = False) -> int:
         print("  Errors:")
         for e in errors:
             ts_display = (e.get("ts") or "")[11:19]
-            print(f"    [{ts_display}] {e.get('agent', '?')}: {e.get('error', '(no message)')}")
+            print(f"    [{ts_display}] {e.get('agent') or '?'}: {e.get('error') or '(no error text)'}")
 
     print()
     return 0
@@ -261,13 +273,14 @@ def main() -> int:
     parser.add_argument(
         "--list",
         action="store_true",
-        help="List all available traces with event counts and sizes.",
+        help="List all available traces with line counts and sizes (lines are counted, not read).",
     )
     parser.add_argument(
         "--traces-dir",
         metavar="DIR",
         help=f"Path to traces directory (default: {DEFAULT_TRACES_SUBPATH}, "
-             "searched upward from cwd). Also settable via TRACES_DIR env var.",
+             "searched upward from cwd). Also settable via TRACES_DIR env var. "
+             "The folder must exist.",
     )
     parser.add_argument(
         "--verbose", "-v",

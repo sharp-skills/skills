@@ -1,7 +1,9 @@
 ---
 name: earned-autonomy
-description: Let an agent earn the right to act instead of being configured with it — a four-rung ladder from observe to act, promotion paid for by a trailing run of clean human verdicts that one edit resets, grants keyed on (action, resource, principal), and the invariant that an agent can never grant itself. Choose the rung by whether a human actually watches the review channel, not by how important the action feels. Use when deciding what an agent may do without asking, when approval fatigue is pushing a team toward blanket permissions, or when permissions were set once at integration time and never revisited.
+description: Decide and audit what an agent may do alone — a four-rung ladder from observe to act, promotion paid for by a trailing run of clean human verdicts that one edit resets, grants keyed on (action, resource, principal), and the rule that an agent never grants itself. The checker audits the ledger of grants that people keep; it promotes nobody and stops nothing at run time. Choose the rung by whether a human actually watches the review channel, not by how important the action feels. Use when deciding what an agent may do without asking, when approval fatigue is pushing a team toward blanket permissions, or when permissions were set once at integration time and never revisited.
 license: Apache-2.0
+metadata:
+  version: "1.1.0"
 ---
 
 # Earned autonomy
@@ -40,12 +42,14 @@ trust, and trust is earned over months and lost in one incident — deliberately
 less capability for a smaller blast radius is the trade this whole skill is built on.
 
 ⚠️ A `propose` rung that actually causes the effect is worse than having no ladder,
-because it reports a level of safety nobody has. The checker refuses it.
+because it reports a level of safety nobody has. The checker refuses a `propose` or
+`observe` grant that the ledger records with `side_effect: true`; a grant that leaves the
+field out is not checked for this.
 
 ## Promotion is paid for, and the payment is trailing
 
 Move a grant up when the agent has produced **N consecutive clean human verdicts on
-that exact grant** — accepted with no edit. The default is ten.
+that exact grant** — the same action, resource and principal — accepted with no edit. The default is ten.
 
 **The streak is trailing, never cumulative.** One edited or rejected proposal resets it
 to zero. This is the whole mechanism: a cumulative counter rewards an agent for having
@@ -53,8 +57,11 @@ been right a long time ago, which is precisely the agent you should not promote.
 
 **The evidence must belong to the grant it is buying.** Twelve clean refunds on small
 accounts is a real record and it is evidence about a cheaper mistake; it does not buy
-autonomy on enterprise accounts. Borrowed evidence is the failure that passes a review
-meeting, because everyone can see that the record is genuine.
+autonomy on enterprise accounts. Neither does a record another agent earned on the same
+accounts. Borrowed evidence is the failure that passes a review meeting, because everyone
+can see that the record is genuine. For an `act` grant the checker therefore needs the
+evidence to state its scope (`action@resource`) and its `principal`, and both must be the
+grant's own; evidence that does not say whose it is counts as borrowed.
 
 ⚠️ **Never show the agent its own streak.** A counter the measured thing can read becomes
 a target: the reachable strategy is to propose only trivially acceptable things until the
@@ -67,9 +74,10 @@ Promotion is an out-of-band act by a human principal. The ledger is not writable
 thing it governs, and the agent has no tool that edits it.
 
 Without this, every other rule here is decoration — an agent that can raise its own rung
-holds unbounded authority no matter what the ledger says it holds. The checker treats a
-non-human `granted_by` as the loudest violation in the file, even when the track record
-behind it is perfect.
+holds unbounded authority no matter what the ledger says it holds. The checker reports a
+`granted_by` that is not `human:<name>` as a violation, even when the track record behind
+it is perfect. That is a test of the text in the ledger: it does not prove that a human
+wrote the line. Who can write the ledger is yours to check (see the reference).
 
 ## Grants key on (action, resource, principal)
 
@@ -77,8 +85,24 @@ Not on the workflow, and not on the agent. The same verb against two targets is 
 different risks: adding someone to a mailing list and adding them to the group that
 confers production access are the same action and nowhere near the same permission.
 
-A wildcard resource means the consequential case was never assessed — it was merely
-included. The checker refuses `*`.
+A wildcard scope means the consequential case was never assessed — it was merely
+included. The checker refuses an action, resource or principal that is not one plain name:
+any character outside letters, digits and `. _ - / : @ #` and space (so `*`, `db/*`, `?`,
+braces, brackets), a name that ends in a separator (`db/`) or has a blank at either end,
+and a name that is, or has as one of its parts (between `.`, `/`, `:`, `@` or blanks), a
+known catch-all word (`all`, `any`, `anything`, `everything`, `anyone`,
+`everyone`). The word list is a list of known forms, not a judgement: a plain name such as
+`db/prod` can still be everything that matters, and that call stays with the person who
+grants.
+
+## Grants expire
+
+A grant carries `expires`, the date by which someone looks at it again. The checker
+compares it with the day of the check (`--now YYYY-MM-DD`, today by default): a date that
+has passed is a violation. `expires` is a day written `YYYY-MM-DD` and nothing else:
+anything the checker cannot read as exactly that (`"never"`, `"soon"`, and also a timestamp
+such as `2027-03-01T09:00:00Z` or `2027-03-01 09:00`) is bad input and ends the run with
+exit 2. This is a deliberate change from versions before 1.1.0, which took any text. `--strict` also refuses a grant with no `expires` at all.
 
 ## Choose the rung by who is watching, not by what it costs
 
@@ -102,17 +126,24 @@ result reviewable after the fact?** Those decide the rung. Importance alone does
 
 | Resource | Action | Why |
 |---|---|---|
-| `scripts/autonomy_check.py` | **RUN** | Audits a grant ledger: self-granted authority, unearned or borrowed promotion, wildcard scope, proposal rungs that act, approvals routed into unwatched channels. `--strict` adds an expiry requirement. |
+| `scripts/autonomy_check.py` | **RUN** | Audits a grant ledger: a grantor that is not `human:<name>`, unearned or borrowed promotion (other scope, other principal), a scope that is not one plain name, proposal rungs recorded with a side effect, approvals routed into unwatched channels, an `expires` date that has passed. `--strict` also requires every grant to have an `expires`. |
 | `references/ladder-design.md` | **READ** | Grant record fields, running the promotion loop, demotion, what to do about approval fatigue, wiring the ledger so the agent cannot reach it. |
 | `examples/grants.good.jsonl` | **READ** | A defensible ledger, including the counter-intuitive `act`-on-an-unwatched-channel case. |
-| `examples/grants.bad.jsonl` | **READ** | Six plausible grants that are not defensible, each with `_fails_because`. |
+| `examples/grants.bad.jsonl` | **READ** | Ten plausible grants that are not defensible, each with `_fails_because`. |
 | `examples/selftest.sh` | **RUN** | Runs every case in `examples/cases.json` over both fixtures. |
 
 ```sh
-python3 scripts/autonomy_check.py --grants grants.jsonl              # 0 clean / 1 violations / 2 unreadable
+python3 scripts/autonomy_check.py --grants grants.jsonl              # 0 no listed violation / 1 violations / 2 unreadable
 python3 scripts/autonomy_check.py --grants grants.jsonl --min-streak 20 --strict
+python3 scripts/autonomy_check.py --grants grants.jsonl --now 2027-03-01   # judge expiry as of that day
 sh examples/selftest.sh
 ```
+
+Exit 0 means that none of the listed violations was found in what the ledger records. It
+does not mean the ledger is true or that the agent is held to it. Not checked: whether the
+named human exists or wrote the grant, whether verdicts were really given, whether a plain
+scope name is narrow, whether an `act` grant's results are reviewable afterwards, and a
+`side_effect` that the ledger leaves out.
 
 ## Common pitfalls
 
@@ -124,7 +155,7 @@ sh examples/selftest.sh
   absence of a verdict. Approval fatigue corrupts the evidence at its source — if people
   are clicking through, the grant is generating too many proposals and the fix is to
   narrow it, not to promote it.
-- **Promoting on a neighbouring grant's record.** Evidence is scoped to (action, resource).
+- **Promoting on a neighbouring grant's record.** Evidence is scoped to (action, resource, principal).
 - **Granting the workflow rather than the resource.** The dangerous target rides along
   with the harmless one.
 - **Treating the rung as a property of the agent.** It is a property of a grant. The same
@@ -137,11 +168,11 @@ sh examples/selftest.sh
 - [ ] `sh examples/selftest.sh` passes.
 - [ ] No grant's `granted_by` is an agent, and no agent has a tool that writes the ledger.
 - [ ] Every `act` grant has a trailing clean streak at or above the threshold, scoped to
-      that exact (action, resource).
-- [ ] No grant has a wildcard resource.
+      that exact (action, resource, principal).
+- [ ] No grant has a wildcard or catch-all action, resource or principal.
 - [ ] No `propose` grant causes an effect.
 - [ ] Every `ask` grant routes to a channel someone actually reads.
-- [ ] Grants carry an expiry, and at least one grant has been demoted at some point —
+- [ ] Grants carry an expiry that has not passed (`--strict`), and at least one grant has been demoted at some point —
       if nothing has ever gone down, the ladder is not being used.
 
 ## Related skills in this bundle

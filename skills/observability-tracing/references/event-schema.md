@@ -24,7 +24,7 @@ nest arbitrarily — each child span records its parent span id.
 |---|---|---|---|
 | `trace_id` | string | yes | Unique run identifier. Use a short random ID or a slug, e.g. `"run-20260115-a3f2"`. Never embed user data. |
 | `span` | string | yes | Scope name within the trace, e.g. `"root"`, `"search-0"`, `"tool-web_search"`. |
-| `step` | integer | yes | Monotonically increasing counter within the trace (0, 1, 2, …). |
+| `step` | integer | yes | Step number within the trace (0, 1, 2, …); the events of one step may share it. |
 | `kind` | string | yes | Event type. See **Event kinds** below. |
 | `ts` | string | yes | UTC timestamp, ISO-8601 with milliseconds: `"2026-01-15T10:00:01.234Z"`. |
 | `agent` | string | yes | Name of the agent or component that emitted the event, e.g. `"orchestrator"`, `"researcher"`. |

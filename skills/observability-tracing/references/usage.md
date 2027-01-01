@@ -51,12 +51,44 @@ Traces accumulate over time. Apply a retention policy appropriate to your use ca
 find .context/traces -name "*.jsonl" -mtime +7 -delete
 ```
 
-**Archive to compressed storage**:
-```bash
-# Compress traces older than 30 days into a dated archive
-find .context/traces -name "*.jsonl" -mtime +30 \
-  | tar -czf ".context/traces/archive-$(date +%Y%m).tar.gz" -T - --remove-files
+**Archive to compressed storage** (save as a script; POSIX `sh`, with the `tar` of macOS or GNU `tar` on Linux):
+```sh
+#!/bin/sh
+# Pack traces older than 30 days into a new archive, check it, and only then remove them.
+set -eu
+cd .context/traces
+archive="archive-$(date +%Y%m%d-%H%M%S).tar.gz"
+list=$(mktemp)
+find . -maxdepth 1 -type f -name '*.jsonl' -mtime +30 | sort > "$list"
+if [ -s "$list" ]; then
+  if [ -e "$archive" ] || [ -e "$archive.part" ]; then
+    echo "$archive exists already: nothing done" >&2; exit 1
+  fi
+  tar -czf "$archive.part" -T "$list"
+  tar -tzf "$archive.part" > "$list.packed"          # reads the whole archive back
+  sort "$list.packed" | cmp -s - "$list"             # it lists exactly the files found
+  mv "$archive.part" "$archive"
+  while IFS= read -r f; do rm -- "$f"; done < "$list"
+fi
+rm -f "$list" "$list.packed"
 ```
+
+What it does and does not do:
+
+- Every run writes a new archive named to the second and never writes over an existing
+  file. A second run finds nothing older than 30 days left and does nothing.
+- The traces are removed only after the archive has been read back and lists exactly
+  the files that were packed. If any step fails, the script stops there (`set -e`): the
+  traces stay, and a file ending in `.part` may be left to look at.
+- The check compares names, not content: it shows that the archive can be read to its
+  end and holds these files, not that each byte equals the source.
+- Trace names must not contain a line break or a backslash. With such a name the
+  script stops before removing anything.
+- Tested on macOS: twice in a row, with an archive cut short, and with a backslash in
+  a name. Not run on Linux: there it rests on the GNU tar manual (`-T` takes names
+  separated by newlines; exit 1 or 2 when a file changed or could not be read; `-t`
+  prints names as stored, except control characters and backslashes). Try it once on
+  a copy there. It is not written for other systems.
 
 Run either as a cron job or as a `trace_end` hook in the pipeline. Keep the active
 traces directory small — rendering 1 000 small JSONL files is fast; rendering a 50 MB
@@ -67,7 +99,7 @@ file is not.
 ## Viewer output format
 
 ```
-python scripts/trace_view.py run-20260115-a3f2
+python3 scripts/trace_view.py run-20260115-a3f2
 ```
 
 ```
@@ -78,38 +110,44 @@ python scripts/trace_view.py run-20260115-a3f2
   10:00:01  ✓  TOOL CALL      researcher    tool:web_search  [512→128]
   10:00:04  ✓  TRACE END      orchestrator      [0→0]
 
-  ── 2 steps · 2 agents · 512↑ 128↓ tokens · 0 errors
+  ── 3 events  ·  2 agents  ·  512↑ 128↓ tokens  ·  0 errors
 ```
 
 **Columns** (left to right): `HH:MM:SS` timestamp · status icon · event kind · agent name
 · tool name (if any) · `[input→output]` token counts · error message (if any).
 
-**Summary line**: step count · distinct agent count · total input↑ and output↓ tokens
-· error count.
+**Summary line**: event count (every readable line; if some lines were not readable, a
+line under the summary says how many were left out of all its numbers) · distinct agent count · total
+input↑ and output↓ tokens, added up over every event · error count: events of kind
+`error`, with status `error`, or with `error` text. An `Errors:` block lists them.
+
+The viewer shows lines in file order; it does not sort by `ts`. The token total is for
+the whole run: for a sum per agent or tool, add up the `[input→output]` numbers of
+its lines.
 
 ### Useful invocations
 
 ```bash
 # Render a specific trace
-python scripts/trace_view.py run-20260115-a3f2
+python3 scripts/trace_view.py run-20260115-a3f2
 
 # Render the most recently modified trace (useful during development)
-python scripts/trace_view.py --latest
+python3 scripts/trace_view.py --latest
 
-# List all traces with event counts and sizes
-python scripts/trace_view.py --list
+# List all traces with line counts and sizes (lines are counted, not read)
+python3 scripts/trace_view.py --list
 
 # Show span IDs and parent relationships
-python scripts/trace_view.py --verbose run-20260115-a3f2
+python3 scripts/trace_view.py --verbose run-20260115-a3f2
 
 # Use a non-default traces directory
-python scripts/trace_view.py --traces-dir /var/log/myapp/traces run-20260115-a3f2
+python3 scripts/trace_view.py --traces-dir /var/log/myapp/traces run-20260115-a3f2
 
-# Override via environment variable
-TRACES_DIR=/var/log/myapp/traces python scripts/trace_view.py --latest
+# Override via environment variable (the folder must exist, else exit 1)
+TRACES_DIR=/var/log/myapp/traces python3 scripts/trace_view.py --latest
 
 # Full option reference
-python scripts/trace_view.py --help
+python3 scripts/trace_view.py --help
 ```
 
 ---
@@ -173,10 +211,10 @@ def dispatch(agent_name: str, task: dict, tid: str, parent_span: str) -> dict:
     span = f"{agent_name}-{step}"
     step += 1
 
+    # Tokens are logged once, on step_complete: the viewer adds up every event.
     trace_log(tid, kind="step_start", span=span, step=step,
               agent=agent_name, status="started",
-              input_tokens=task.get("input_tokens", 0),
-              output_tokens=0, parent=parent_span)
+              input_tokens=0, output_tokens=0, parent=parent_span)
 
     result = call_agent(agent_name, task)
     in_t = result.get("input_tokens", 0)
@@ -241,7 +279,9 @@ def handle_task(payload: dict) -> None:
 ```
 
 If workers cannot reach the shared filesystem, have each worker return its events to the
-orchestrator to flush, or write to its own file and merge with `cat` at the end.
+orchestrator to flush, or write to its own file and merge the lines into one file
+ordered by `ts` at the end (plain `cat` leaves each worker's lines in a block, and the
+viewer keeps file order).
 
 ---
 

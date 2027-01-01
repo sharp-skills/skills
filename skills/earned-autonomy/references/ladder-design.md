@@ -22,6 +22,7 @@ One JSON object per line, one record per `(action, resource, principal)`.
   "review_channel": { "name": "alerts-firehose", "watched": false },
   "evidence": {
     "scope": "pr.open@repo/alert-rules",
+    "principal": "agent:sre",
     "verdicts": ["accepted", "accepted", "..."]
   }
 }
@@ -30,19 +31,26 @@ One JSON object per line, one record per `(action, resource, principal)`.
 | Field | Required | Meaning |
 |---|---|---|
 | `grant_id` | yes | Unique. Duplicates are a config error, not a violation. |
-| `action` | yes | The verb, in whatever vocabulary the system already uses. |
-| `resource` | yes | The specific target. `*` is refused. |
-| `principal` | yes | Who is being granted — usually `agent:<name>`. |
+| `action` | yes | The verb, in whatever vocabulary the system already uses. One plain name (see below). |
+| `resource` | yes | The specific target. One plain name: `*`, `db/*`, `all`, `db/` are refused. |
+| `principal` | yes | Who is being granted — usually `agent:<name>`. One plain name: `agent:*` is refused. |
 | `rung` | yes | `observe` / `propose` / `ask` / `act`. |
-| `granted_by` | yes | **Must start with `human:`.** The invariant. |
+| `granted_by` | yes | **Must be `human:<name>`.** The invariant. The check reads the text; it does not prove who wrote it. |
 | `evidence.verdicts` | for `act` | Ordered oldest→newest. `accepted` / `edited` / `rejected` / `ignored`. |
-| `evidence.scope` | for `act` | Must equal `<action>@<resource>`. Stops borrowed records. |
+| `evidence.scope` | for `act` | Must equal `<action>@<resource>`. Stops records borrowed from another target. |
+| `evidence.principal` | for `act` | Must equal the grant's `principal`. Stops records borrowed from another agent. Left out, it counts as borrowed. |
 | `side_effect` | checked | Whether the action changes anything outside the system. |
 | `review_channel` | for `ask` | `{name, watched}`. `watched` must be literally `true`. |
-| `expires` | `--strict` | Date the grant must be revisited. |
+| `expires` | `--strict` | Day the grant must be revisited, written `YYYY-MM-DD` and nothing else. A day before the day of the check (`--now`, default today) is a violation with or without `--strict`. Anything else, a timestamp included (`2026-11-05T00:00:00Z`, `2026-11-05 12:00`), is a config error: the value is read whole or not at all. Versions before 1.1.0 took any text here. |
+
+"One plain name" means: only letters, digits, `. _ - / : @ #` and spaces; no separator at the end
+and no blank at either end; and no part (between `.`, `/`, `:`, `@` or blanks) that is one of the known catch-all words `all`, `any`,
+`anything`, `everything`, `anyone`, `everyone`. Anything else may be a pattern, and the check does not
+guess: it refuses. The words are a list of known forms; a name that passes is not thereby narrow.
 
 Other fields are allowed and ignored. A listed field of the wrong type (a verdict outside the four, `watched`
-as text, a required field empty or missing) is a config error: exit 2, like a duplicate `grant_id`.
+as text, a required field empty or missing, an `expires` that is not a day) is a config error: exit 2,
+like a duplicate `grant_id` or a second grant for the same (action, resource, principal).
 
 `ignored` is a distinct verdict on purpose. A proposal nobody responded to is not an
 approval, and recording it as one is the most common way a streak becomes fiction.

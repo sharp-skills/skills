@@ -15,10 +15,10 @@
   },
   "default_template": "full",
   "template_keywords": [
-    ["content",      "(blog|article|post|newsletter|контент|статья|пост)"],
-    ["website",      "(website|landing|homepage|сайт|лендинг)"],
-    ["code-utility", "(function|utility|helper|snippet|функци|утилит)"],
-    ["feature",      "(feature|api|endpoint|integration|фича|интеграци)"]
+    ["content",      "(blogs?|articles?|posts?|newsletters?|контент\\w*|стат(ь[яиюеё]\\w*|ей)|пост(ы|а|ов)?)"],
+    ["website",      "(websites?|landing|homepage|сайт\\w*|лендинг\\w*)"],
+    ["code-utility", "(functions?|utilit(y|ies)|helpers?|snippets?|функци\\w*|утилит\\w*)"],
+    ["feature",      "(features?|apis?|endpoints?|integrations?|фич\\w*|интеграци\\w*)"]
   ],
   "force_rules": [
     ["legal", "(pii|gdpr|payment|billing|stripe|compliance|оплат|платеж|платёж|персональн)"]
